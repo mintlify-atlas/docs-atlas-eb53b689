@@ -1,0 +1,117 @@
+---
+title: 'Get Auction State'
+api: 'GET /api/admin/state'
+description: 'Retrieve the current auction state and active plot information'
+---
+
+## Overview
+
+This endpoint retrieves the complete current state of the auction system, including status, current plot information, round details, and theme configuration. It is typically used for initial page loads and state synchronization.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+No request body required.
+
+## Response
+
+<ResponseField name="status" type="string">
+  Current auction status: `NOT_STARTED`, `RUNNING`, `PAUSED`, `SELLING`, or `COMPLETED`
+</ResponseField>
+
+<ResponseField name="current_plot_number" type="integer">
+  The plot number currently being auctioned
+</ResponseField>
+
+<ResponseField name="current_round" type="integer">
+  The current round number (1-6)
+</ResponseField>
+
+<ResponseField name="current_plot" type="object">
+  Complete plot object with all details including:
+  - `id`: Plot ID
+  - `number`: Plot number
+  - `plot_type`: Type of plot
+  - `total_area`: Total area
+  - `actual_area`: Actual usable area
+  - `base_price`: Base price per unit
+  - `total_plot_price`: Total calculated price
+  - `status`: Plot status (PENDING, ACTIVE, SOLD, UNSOLD)
+  - `current_bid`: Current highest bid amount
+  - `round_adjustment`: Price adjustment for current round
+  - `winner_team_id`: ID of winning team (if sold)
+</ResponseField>
+
+<ResponseField name="current_question" type="string | null">
+  The currently active policy question/description
+</ResponseField>
+
+<ResponseField name="current_policy_deltas" type="object">
+  Map of plot numbers to their policy-based price adjustments
+</ResponseField>
+
+<ResponseField name="rebid_phase_active" type="boolean">
+  Whether teams can list plots for resale (Round 4 sell phase)
+</ResponseField>
+
+<ResponseField name="round4_phase" type="string | null">
+  Current Round 4 phase: `"sell"` or `"bid"`
+</ResponseField>
+
+<ResponseField name="round4_bid_queue" type="array">
+  Array of plot numbers queued for Round 4 bidding
+</ResponseField>
+
+<ResponseField name="theme_config" type="object">
+  Current theme configuration variables
+</ResponseField>
+
+<ResponseField name="admin_forced_theme" type="boolean">
+  Whether the admin has forced a theme on all clients
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X GET https://your-domain.com/api/admin/state
+```
+
+## Example Response
+
+```json
+{
+  "status": "RUNNING",
+  "current_plot_number": 5,
+  "current_round": 2,
+  "current_plot": {
+    "id": 5,
+    "number": 5,
+    "plot_type": "residential",
+    "total_area": 1000,
+    "actual_area": 950,
+    "base_price": 100,
+    "total_plot_price": 95000,
+    "status": "ACTIVE",
+    "current_bid": 97500,
+    "round_adjustment": 0,
+    "winner_team_id": null
+  },
+  "current_question": "New zoning regulation increases commercial plot value",
+  "current_policy_deltas": {
+    "3": 2500,
+    "5": 3000
+  },
+  "rebid_phase_active": false,
+  "round4_phase": null,
+  "round4_bid_queue": [],
+  "theme_config": {},
+  "admin_forced_theme": false
+}
+```
+
+## Side Effects
+
+This endpoint has no side effects - it only reads the current state.

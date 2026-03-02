@@ -1,0 +1,191 @@
+---
+title: 'Create sell offer'
+api: 'POST /api/rebid/offer'
+description: 'Create a sell offer for an owned plot during the rebid phase'
+---
+
+Create a sell offer to list your owned plot on the marketplace during the rebid phase. The asking price must be within the current plot value and a maximum 10% markup.
+
+<Info>This endpoint is only available when the rebid phase is active.</Info>
+
+## Request body
+
+<ParamField path="body.team_id" type="string" required>
+  The UUID of the team creating the offer. Must be the owner of the plot.
+</ParamField>
+
+<ParamField path="body.plot_number" type="number" required>
+  The plot number to sell. Must be owned by the team.
+</ParamField>
+
+<ParamField path="body.asking_price" type="number" required>
+  The asking price for the plot. Must be between the current plot value and 10% above it.
+</ParamField>
+
+## Validation rules
+
+### Plot ownership
+
+The team must own the plot (plot.winner_team_id must match the requesting team).
+
+### Price limits
+
+The asking price must satisfy:
+- **Minimum**: Current plot value (current_bid or total_plot_price + round_adjustment)
+- **Maximum**: Current value × 1.10 (10% markup limit)
+
+### Automatic cancellation
+
+Any existing active offers for the same plot are automatically cancelled when a new offer is created.
+
+## Response
+
+<ResponseField name="status" type="string" required>
+  Success indicator. Returns "success".
+</ResponseField>
+
+<ResponseField name="offer" type="object" required>
+  The created offer object.
+  
+  <Expandable title="properties">
+    <ResponseField name="id" type="string">
+      UUID of the created offer.
+    </ResponseField>
+    
+    <ResponseField name="plot_number" type="number">
+      The plot number being offered.
+    </ResponseField>
+    
+    <ResponseField name="offering_team_id" type="string">
+      UUID of the team offering the plot.
+    </ResponseField>
+    
+    <ResponseField name="asking_price" type="number">
+      The asking price for the plot.
+    </ResponseField>
+    
+    <ResponseField name="status" type="string">
+      Offer status. Will be "ACTIVE" for new offers.
+    </ResponseField>
+    
+    <ResponseField name="created_at" type="string">
+      ISO timestamp of when the offer was created.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## WebSocket events
+
+Successful offer creation triggers a WebSocket event to all connected clients:
+
+### new_rebid_offer
+
+Broadcast to the `auction_room` with the offer data including the team name:
+
+```json
+{
+  "id": "uuid",
+  "plot_number": 42,
+  "offering_team_id": "team-uuid",
+  "asking_price": 55000,
+  "status": "ACTIVE",
+  "team_name": "Team Alpha",
+  "created_at": "2026-03-02T10:30:00Z"
+}
+```
+
+## Error responses
+
+<ResponseExample>
+
+```json 400 - Rebid phase not active
+{
+  "detail": "Rebid phase is not active."
+}
+```
+
+```json 400 - Missing parameters
+{
+  "detail": "Missing team_id, plot_number, or asking_price."
+}
+```
+
+```json 400 - Invalid team_id format
+{
+  "detail": "Invalid team_id format."
+}
+```
+
+```json 404 - Team not found
+{
+  "detail": "Team not found."
+}
+```
+
+```json 404 - Plot not found
+{
+  "detail": "Plot not found."
+}
+```
+
+```json 403 - Not plot owner
+{
+  "detail": "You do not own this plot."
+}
+```
+
+```json 400 - Price too low
+{
+  "detail": "Asking price cannot be below current value (Min: 50000)"
+}
+```
+
+```json 400 - Price too high
+{
+  "detail": "Asking price exceeds maximum 10% markup (Max: 55000)"
+}
+```
+
+</ResponseExample>
+
+<RequestExample>
+
+```bash cURL
+curl --request POST \
+  --url http://localhost:8000/api/rebid/offer \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "team_id": "123e4567-e89b-12d3-a456-426614174000",
+    "plot_number": 42,
+    "asking_price": 55000
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "http://localhost:8000/api/rebid/offer",
+    json={
+        "team_id": "123e4567-e89b-12d3-a456-426614174000",
+        "plot_number": 42,
+        "asking_price": 55000
+    }
+)
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/rebid/offer', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    team_id: '123e4567-e89b-12d3-a456-426614174000',
+    plot_number: 42,
+    asking_price: 55000
+  })
+});
+```
+
+</RequestExample>

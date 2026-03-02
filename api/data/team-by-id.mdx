@@ -1,0 +1,96 @@
+---
+title: "Get Team by ID"
+api: "GET /api/data/team/{team_id}"
+description: "Retrieve a specific team by their unique identifier"
+---
+
+This endpoint returns detailed information about a single team identified by their UUID.
+
+## Path Parameters
+
+<ParamField path="team_id" type="string" required>
+  UUID of the team to retrieve
+</ParamField>
+
+## Response
+
+<ResponseField name="id" type="string">
+  UUID of the team
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Team name (unique)
+</ResponseField>
+
+<ResponseField name="passcode" type="string">
+  Team authentication passcode
+</ResponseField>
+
+<ResponseField name="budget" type="number">
+  Remaining budget (decimal, default: 500000000.00)
+</ResponseField>
+
+<ResponseField name="spent" type="number">
+  Total amount spent on plots (decimal)
+</ResponseField>
+
+<ResponseField name="plots_won" type="integer">
+  Number of plots won by the team
+</ResponseField>
+
+<ResponseField name="is_banned" type="boolean">
+  Whether the team is banned from bidding
+</ResponseField>
+
+<RequestExample>
+```bash cURL
+curl -X GET "http://localhost:8000/api/data/team/550e8400-e29b-41d4-a716-446655440000"
+```
+
+```python Python
+import requests
+
+team_id = "550e8400-e29b-41d4-a716-446655440000"
+response = requests.get(f"http://localhost:8000/api/data/team/{team_id}")
+team = response.json()
+```
+
+```javascript JavaScript
+const teamId = '550e8400-e29b-41d4-a716-446655440000';
+fetch(`http://localhost:8000/api/data/team/${teamId}`)
+  .then(response => response.json())
+  .then(team => console.log(team));
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 - Success
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Red Dragons",
+  "passcode": "dragon123",
+  "budget": 450000000.00,
+  "spent": 50000000.00,
+  "plots_won": 2,
+  "is_banned": false
+}
+```
+
+```json 404 - Team Not Found
+{
+  "detail": "Team not found"
+}
+```
+
+```json 422 - Invalid UUID
+{
+  "detail": [
+    {
+      "loc": ["path", "team_id"],
+      "msg": "value is not a valid uuid",
+      "type": "type_error.uuid"
+    }
+  ]
+}
+```
+</ResponseExample>

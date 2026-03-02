@@ -1,0 +1,673 @@
+---
+title: Installation
+description: Detailed installation guide for production deployment of AU-FEST 2026 Auction Backend
+---
+
+# Installation Guide
+
+This comprehensive guide covers production-ready installation of the AU-FEST 2026 Auction Backend, including system requirements, database configuration, security hardening, and deployment strategies.
+
+## System Requirements
+
+### Minimum Requirements
+
+- **OS:** Linux (Ubuntu 20.04+, Debian 11+, CentOS 8+), macOS 11+, or Windows with WSL2
+- **Python:** 3.12 or higher
+- **Database:** PostgreSQL 12 or higher
+- **RAM:** 512 MB minimum (2 GB recommended for production)
+- **Storage:** 1 GB for application and dependencies
+- **CPU:** 1 core minimum (2+ cores recommended for concurrent connections)
+
+### Recommended Production Setup
+
+- **OS:** Ubuntu 22.04 LTS
+- **Python:** 3.12
+- **Database:** PostgreSQL 15 with connection pooling
+- **RAM:** 4 GB
+- **CPU:** 4 cores
+- **Network:** Low-latency connection for WebSocket performance
+
+<Note>
+  The backend supports 30+ simultaneous WebSocket connections with proper resource allocation.
+</Note>
+
+## Step 1: Install Python
+
+### Ubuntu/Debian
+
+```bash
+sudo apt update
+sudo apt install -y python3.12 python3.12-venv python3.12-dev
+
+# Verify installation
+python3.12 --version
+```
+
+### macOS
+
+```bash
+# Using Homebrew
+brew install python@3.12
+
+# Verify installation
+python3.12 --version
+```
+
+### Windows (WSL2)
+
+```bash
+# Install WSL2 Ubuntu
+wsl --install
+
+# Then follow Ubuntu instructions above
+```
+
+## Step 2: Install PostgreSQL
+
+### Ubuntu/Debian
+
+```bash
+# Add PostgreSQL repository
+sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+wget -qO- https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /etc/apt/trusted.gpg.d/pgdg.asc
+
+# Install PostgreSQL
+sudo apt update
+sudo apt install -y postgresql-15 postgresql-contrib-15
+
+# Start PostgreSQL service
+sudo systemctl start postgresql
+sudo systemctl enable postgresql
+
+# Verify installation
+sudo -u postgres psql --version
+```
+
+### macOS
+
+```bash
+# Using Homebrew
+brew install postgresql@15
+
+# Start PostgreSQL service
+brew services start postgresql@15
+
+# Verify installation
+psql --version
+```
+
+### Configure PostgreSQL
+
+Create a dedicated database and user:
+
+```bash
+# Switch to postgres user
+sudo -u postgres psql
+```
+
+```sql
+-- Create database
+CREATE DATABASE auctionfest;
+
+-- Create user with password
+CREATE USER auctionfest_user WITH PASSWORD 'secure_password_here';
+
+-- Grant privileges
+GRANT ALL PRIVILEGES ON DATABASE auctionfest TO auctionfest_user;
+
+-- Exit
+\q
+```
+
+<Warning>
+  Always use a strong, unique password in production. Never commit passwords to version control.
+</Warning>
+
+### Enable Remote Connections (Optional)
+
+For cloud deployments or remote database access:
+
+```bash
+# Edit postgresql.conf
+sudo nano /etc/postgresql/15/main/postgresql.conf
+
+# Set listen_addresses
+listen_addresses = '*'
+
+# Edit pg_hba.conf
+sudo nano /etc/postgresql/15/main/pg_hba.conf
+
+# Add line for remote access (replace 0.0.0.0/0 with specific IP for better security)
+host    all             all             0.0.0.0/0               md5
+
+# Restart PostgreSQL
+sudo systemctl restart postgresql
+```
+
+## Step 3: Clone Repository
+
+```bash
+# Clone from your Git repository
+git clone <your-repository-url> auctionfest-backend
+cd auctionfest-backend
+```
+
+## Step 4: Set Up Virtual Environment
+
+### Install uv (Recommended)
+
+`uv` is a fast Python package installer and resolver:
+
+```bash
+# Install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Add to PATH (if not automatic)
+export PATH="$HOME/.cargo/bin:$PATH"
+
+# Verify installation
+uv --version
+```
+
+### Alternative: Traditional venv
+
+If you prefer traditional Python virtual environments:
+
+```bash
+# Create virtual environment
+python3.12 -m venv .venv
+
+# Activate virtual environment
+source .venv/bin/activate  # Linux/macOS
+# OR
+.venv\Scripts\activate  # Windows
+
+# Upgrade pip
+pip install --upgrade pip
+```
+
+## Step 5: Install Dependencies
+
+### Using uv (Recommended)
+
+```bash
+uv sync
+```
+
+This installs all dependencies from `pyproject.toml`:
+
+- **fastapi** (0.115.11+) - REST API framework
+- **uvicorn[standard]** (0.34.0+) - ASGI server with websockets
+- **python-socketio[asyncio-client]** (5.12.1+) - WebSocket support
+- **sqlmodel** (0.0.22+) - Database ORM
+- **asyncpg** (0.30.0+) - Async PostgreSQL driver
+- **python-dotenv** (1.0.1+) - Environment variable management
+- **pytest** (8.3.4+) - Testing framework
+- **httpx** (0.28.1+) - Async HTTP client for testing
+
+### Using pip
+
+```bash
+pip install -r requirements.txt
+```
+
+Or install from `pyproject.toml`:
+
+```bash
+pip install -e .
+```
+
+### Verify Installation
+
+```bash
+# Check installed packages
+uv pip list
+# OR
+pip list | grep fastapi
+```
+
+## Step 6: Configure Environment Variables
+
+Create a `.env` file in the project root:
+
+```bash
+nano .env
+```
+
+Add the following configuration:
+
+```env .env
+# ============================================
+# Database Configuration
+# ============================================
+DATABASE_URL=postgresql+asyncpg://auctionfest_user:secure_password_here@localhost:5432/auctionfest
+
+# For cloud databases (Railway, Render, etc.), use their provided URL
+# The backend automatically converts postgres:// to postgresql+asyncpg://
+# DATABASE_URL=postgres://user:pass@host.railway.app:5432/railway
+
+# ============================================
+# Security Settings
+# ============================================
+SECRET_KEY=generate-a-secure-random-key-min-32-chars
+ADMIN_PASSWORD=change-this-secure-admin-password
+
+# ============================================
+# CORS Configuration
+# ============================================
+# Comma-separated list of allowed origins
+ALLOWED_ORIGINS=https://your-frontend.com,https://admin.your-frontend.com
+
+# For development only - allows all origins (not recommended for production)
+# ALLOWED_ORIGINS=*
+
+# ============================================
+# Server Configuration (Optional)
+# ============================================
+# PORT=8000
+# HOST=0.0.0.0
+# WORKERS=4
+```
+
+### Generate Secure Keys
+
+```bash
+# Generate SECRET_KEY
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+
+# Generate ADMIN_PASSWORD
+python3 -c "import secrets; print(secrets.token_urlsafe(16))"
+```
+
+<Warning>
+  **Critical Security Notes:**
+  - Never use default passwords in production
+  - Keep your `.env` file out of version control (add to `.gitignore`)
+  - Use different credentials for development and production
+  - Rotate secrets regularly
+</Warning>
+
+## Step 7: Initialize Database
+
+### Run Migrations
+
+The backend uses SQLModel which automatically creates tables on first run:
+
+```bash
+# Test database connection
+psql $DATABASE_URL -c "SELECT version();"
+```
+
+### Seed Initial Data
+
+Populate the database with teams, plots, and policy cards:
+
+```bash
+uv run seed.py
+```
+
+**Expected output:**
+```
+Ensuring tables exist...
+Seeding 33 teams...
+Seeding 98 plots...
+Seeding 120 policy cards...
+Seeding Auction State...
+Seeding Complete! ✅
+  → 33 teams
+  → 98 plots
+  → 120 policy cards
+  → 1 auction state
+```
+
+### Verify Database Schema
+
+```bash
+psql $DATABASE_URL -c "\dt"
+```
+
+You should see these tables:
+- `team` - Bidding teams
+- `plot` - Land plots
+- `bid` - Bid history
+- `auctionstate` - Global state
+- `policycard` - Policy cards
+- `rebidoffer` - Round 4 marketplace
+- `adjustmenthistory` - Price adjustment log
+- `gamesnapshot` - Save states
+
+## Step 8: Run the Server
+
+### Development Mode
+
+With auto-reload for development:
+
+```bash
+uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+### Production Mode
+
+Without auto-reload, with multiple workers:
+
+```bash
+uv run uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+```
+
+### Using Gunicorn (Recommended for Production)
+
+For better process management and worker handling:
+
+```bash
+# Install Gunicorn
+uv pip install gunicorn
+
+# Run with Uvicorn workers
+gunicorn main:app --workers 4 --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+```
+
+### Systemd Service (Linux Production)
+
+Create a systemd service for automatic startup:
+
+```bash
+sudo nano /etc/systemd/system/auctionfest.service
+```
+
+```ini
+[Unit]
+Description=AU-FEST 2026 Auction Backend
+After=network.target postgresql.service
+
+[Service]
+Type=notify
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/auctionfest-backend
+Environment="PATH=/opt/auctionfest-backend/.venv/bin"
+ExecStart=/opt/auctionfest-backend/.venv/bin/gunicorn main:app --workers 4 --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start the service:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable auctionfest
+sudo systemctl start auctionfest
+sudo systemctl status auctionfest
+```
+
+## Step 9: Verify Installation
+
+Run these tests to ensure everything works:
+
+### Health Check
+
+```bash
+curl http://localhost:8000/health
+```
+
+**Expected:** `{"status":"ok"}`
+
+### API Documentation
+
+Visit the auto-generated API docs:
+
+- **Swagger UI:** http://localhost:8000/docs
+- **ReDoc:** http://localhost:8000/redoc
+
+### Run Tests
+
+```bash
+uv run pytest
+```
+
+**Expected:** All tests should pass
+
+### WebSocket Test
+
+Test Socket.IO connectivity:
+
+```javascript
+const io = require('socket.io-client');
+const socket = io('http://localhost:8000');
+
+socket.on('connect', () => {
+  console.log('Connected to auction server');
+  socket.emit('join_room', { room: 'auction_room' });
+});
+```
+
+## Database Backup and Restore
+
+### Backup
+
+```bash
+# Full database backup
+pg_dump -U auctionfest_user -d auctionfest -F c -f auctionfest_backup.dump
+
+# SQL format backup
+pg_dump -U auctionfest_user -d auctionfest > auctionfest_backup.sql
+```
+
+### Restore
+
+```bash
+# Restore from custom format
+pg_restore -U auctionfest_user -d auctionfest -c auctionfest_backup.dump
+
+# Restore from SQL
+psql -U auctionfest_user -d auctionfest < auctionfest_backup.sql
+```
+
+### Automated Backups
+
+Create a daily backup cron job:
+
+```bash
+crontab -e
+
+# Add this line for daily 2 AM backups
+0 2 * * * pg_dump -U auctionfest_user -d auctionfest -F c -f /backups/auctionfest_$(date +\%Y\%m\%d).dump
+```
+
+## Performance Tuning
+
+### PostgreSQL Configuration
+
+Edit `/etc/postgresql/15/main/postgresql.conf`:
+
+```ini
+# Memory Settings
+shared_buffers = 256MB
+effective_cache_size = 1GB
+maintenance_work_mem = 64MB
+work_mem = 16MB
+
+# Connection Pooling
+max_connections = 100
+
+# Write-Ahead Log
+wal_buffers = 16MB
+checkpoint_completion_target = 0.9
+```
+
+Restart PostgreSQL after changes:
+
+```bash
+sudo systemctl restart postgresql
+```
+
+### Application Connection Pooling
+
+The backend uses asyncpg with connection pooling configured in `database.py:40-46`:
+
+```python
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    pool_size=50,      # Maximum pool connections
+    max_overflow=20,   # Additional connections when pool is full
+)
+```
+
+Adjust these values based on your load:
+
+- **Low traffic:** `pool_size=10, max_overflow=5`
+- **Medium traffic:** `pool_size=50, max_overflow=20` (default)
+- **High traffic:** `pool_size=100, max_overflow=50`
+
+## Security Hardening
+
+### Firewall Configuration
+
+```bash
+# Allow SSH
+sudo ufw allow 22/tcp
+
+# Allow HTTP/HTTPS (if using reverse proxy)
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+
+# Allow PostgreSQL (only from application server)
+sudo ufw allow from <app-server-ip> to any port 5432
+
+# Enable firewall
+sudo ufw enable
+```
+
+### Reverse Proxy with Nginx
+
+```nginx
+server {
+    listen 80;
+    server_name auction.example.com;
+    
+    # Redirect to HTTPS
+    return 301 https://$server_name$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name auction.example.com;
+    
+    ssl_certificate /etc/letsencrypt/live/auction.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/auction.example.com/privkey.pem;
+    
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    
+    # WebSocket support
+    location /socket.io/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_cache_bypass $http_upgrade;
+    }
+}
+```
+
+## Monitoring and Logging
+
+### Application Logs
+
+```bash
+# View systemd logs
+sudo journalctl -u auctionfest -f
+
+# View uvicorn logs
+tail -f /var/log/auctionfest/access.log
+```
+
+### Database Monitoring
+
+```sql
+-- Active connections
+SELECT count(*) FROM pg_stat_activity;
+
+-- Long-running queries
+SELECT pid, now() - pg_stat_activity.query_start AS duration, query
+FROM pg_stat_activity
+WHERE state = 'active'
+ORDER BY duration DESC;
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Database connection pool exhausted">
+    **Symptom:** `asyncpg.exceptions.TooManyConnectionsError`
+    
+    **Solution:**
+    1. Increase `pool_size` in `database.py`
+    2. Check for connection leaks in your code
+    3. Increase PostgreSQL `max_connections`
+    4. Monitor active connections: `SELECT count(*) FROM pg_stat_activity;`
+  </Accordion>
+  
+  <Accordion title="WebSocket connections dropping">
+    **Symptom:** Frequent disconnects, `Connection closed` errors
+    
+    **Solution:**
+    1. Check network stability between client and server
+    2. Increase timeout settings in Socket.IO configuration
+    3. Use a reverse proxy with WebSocket support (Nginx, HAProxy)
+    4. Monitor server resources (CPU, RAM)
+  </Accordion>
+  
+  <Accordion title="Slow database queries">
+    **Symptom:** API endpoints taking >2 seconds to respond
+    
+    **Solution:**
+    1. Add database indexes: `CREATE INDEX idx_plot_number ON plot(number);`
+    2. Analyze query performance: `EXPLAIN ANALYZE SELECT ...`
+    3. Increase PostgreSQL memory settings
+    4. Use database connection pooling
+  </Accordion>
+  
+  <Accordion title="CORS errors from frontend">
+    **Symptom:** `Access-Control-Allow-Origin` errors in browser console
+    
+    **Solution:**
+    1. Add your frontend URL to `ALLOWED_ORIGINS` in `.env`
+    2. Ensure the backend CORS middleware is configured (it is by default in `main.py:24-32`)
+    3. For development, temporarily use `ALLOWED_ORIGINS=*`
+    4. Check that your frontend is using the correct backend URL
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="API Reference" icon="book" href="/api/auth/login">
+    Explore all endpoints and WebSocket events
+  </Card>
+  
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Quick local development setup
+  </Card>
+  
+  <Card title="Docker Deployment" icon="cloud" href="/deployment/docker">
+    Deploy with Docker and Docker Compose
+  </Card>
+  
+  <Card title="Database Setup" icon="database" href="/deployment/database-setup">
+    PostgreSQL configuration and seeding
+  </Card>
+</CardGroup>
+
+<Note>
+  For production deployments, always use HTTPS, strong passwords, and regular security updates.
+</Note>

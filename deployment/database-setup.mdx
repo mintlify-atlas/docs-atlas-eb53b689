@@ -1,0 +1,485 @@
+---
+title: 'Database Setup'
+description: 'Initialize and configure PostgreSQL database for AuctionFest Backend'
+---
+
+## Overview
+
+AuctionFest Backend requires PostgreSQL 12+ with the **asyncpg** driver. The database stores teams, plots, bids, policy cards, and auction state.
+
+## PostgreSQL Installation
+
+### Local Development
+
+<Steps>
+  <Step title="Install PostgreSQL">
+    **macOS (Homebrew):**
+    ```bash
+    brew install postgresql@15
+    brew services start postgresql@15
+    ```
+
+    **Ubuntu/Debian:**
+    ```bash
+    sudo apt update
+    sudo apt install postgresql postgresql-contrib
+    sudo systemctl start postgresql
+    sudo systemctl enable postgresql
+    ```
+
+    **Windows:**
+    Download from [postgresql.org](https://www.postgresql.org/download/windows/) and run the installer.
+  </Step>
+
+  <Step title="Verify Installation">
+    ```bash
+    psql --version
+    ```
+
+    Should output: `psql (PostgreSQL) 15.x`
+  </Step>
+
+  <Step title="Access PostgreSQL">
+    ```bash
+    # macOS/Linux
+    sudo -u postgres psql
+
+    # Or with local user
+    psql -U postgres
+    ```
+  </Step>
+</Steps>
+
+### Docker PostgreSQL
+
+Run PostgreSQL in a container:
+
+```bash
+docker run -d \
+  --name auctionfest-db \
+  -e POSTGRES_PASSWORD=password \
+  -e POSTGRES_DB=auctionfest \
+  -p 5432:5432 \
+  -v postgres_data:/var/lib/postgresql/data \
+  postgres:15-alpine
+```
+
+Verify it's running:
+
+```bash
+docker ps | grep auctionfest-db
+```
+
+## Database Creation
+
+<Steps>
+  <Step title="Connect to PostgreSQL">
+    ```bash
+    psql -U postgres
+    ```
+  </Step>
+
+  <Step title="Create Database">
+    ```sql
+    CREATE DATABASE auctionfest;
+    ```
+  </Step>
+
+  <Step title="Create User (Optional)">
+    Create a dedicated user for the application:
+
+    ```sql
+    CREATE USER auctionfest_user WITH PASSWORD 'secure_password';
+    GRANT ALL PRIVILEGES ON DATABASE auctionfest TO auctionfest_user;
+    ```
+  </Step>
+
+  <Step title="Verify Database">
+    ```sql
+    \l  -- List all databases
+    \c auctionfest  -- Connect to the database
+    ```
+  </Step>
+</Steps>
+
+## Connection String Format
+
+The `DATABASE_URL` must use the **asyncpg** driver:
+
+**Format:**
+
+```
+postgresql+asyncpg://username:password@hostname:port/database
+```
+
+**Examples:**
+
+```bash
+# Local PostgreSQL (default user)
+DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/auctionfest
+
+# Custom user
+DATABASE_URL=postgresql+asyncpg://auctionfest_user:secure_password@localhost:5432/auctionfest
+
+# Docker container (from host)
+DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/auctionfest
+
+# Docker container (from another container)
+DATABASE_URL=postgresql+asyncpg://postgres:password@db:5432/auctionfest
+
+# Cloud database with SSL
+DATABASE_URL=postgresql+asyncpg://user:pass@host.cloud.com:5432/auctionfest?sslmode=require
+```
+
+<Note>
+The application automatically converts `postgres://` and `postgresql://` to `postgresql+asyncpg://` for compatibility with cloud providers.
+</Note>
+
+## Running Migrations
+
+The application uses **SQLModel** with automatic table creation via `create_all()`.
+
+### Initialize Database Schema
+
+The `init_db()` function in `database.py` handles table creation:
+
+```python
+async def init_db():
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+        await _ensure_enum_values(conn)
+```
+
+**What it does:**
+1. Creates all tables defined in SQLModel models
+2. Creates PostgreSQL enum types (if needed)
+3. Ensures enum values exist (adds missing values)
+
+### Automatic Migration on Startup
+
+The application automatically runs `init_db()` on startup via FastAPI lifespan:
+
+```python
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    try:
+        await init_db()
+    except Exception as e:
+        print(f"CRITICAL: Database initialization failed: {e}")
+        print("Continuing to start server, but database features will fail.")
+    yield
+```
+
+<Steps>
+  <Step title="Start the application">
+    ```bash
+    uv run uvicorn main:app --host 0.0.0.0 --port 8000
+    ```
+  </Step>
+
+  <Step title="Check logs for migration">
+    You should see:
+    ```
+    INFO:     Started server process
+    INFO:     Waiting for application startup.
+    SSL Context configured (verification disabled).  # If using SSL
+    INFO:     Application startup complete.
+    ```
+  </Step>
+
+  <Step title="Verify tables created">
+    Connect to PostgreSQL and check:
+
+    ```sql
+    \c auctionfest
+    \dt  -- List all tables
+    ```
+
+    Expected tables:
+    - `team`
+    - `plot`
+    - `bid`
+    - `auctionstate`
+    - `policycard`
+  </Step>
+</Steps>
+
+## Enum Value Management
+
+PostgreSQL requires explicit enum types for certain fields. The application ensures enum values exist:
+
+### Enum Types
+
+From `database.py`:
+
+```python
+async def _ensure_enum_values(conn):
+    """Ensure all enum values exist in PostgreSQL. Add missing ones."""
+    from sqlalchemy import text
+    
+    enums_to_check = [
+        ("plotstatus", ["pending", "active", "sold", "unsold"]),
+        ("auctionstatus", ["not_started", "running", "selling", "paused", "completed", "waiting_for_next"]),
+    ]
+    
+    for enum_name, values in enums_to_check:
+        for value in values:
+            try:
+                await conn.execute(
+                    text(f"ALTER TYPE {enum_name} ADD VALUE '{value}'")
+                )
+            except Exception:
+                pass  # Value already exists
+```
+
+**PlotStatus Enum:**
+- `pending` - Not yet auctioned
+- `active` - Currently being auctioned
+- `sold` - Successfully sold
+- `unsold` - Auction completed but not sold
+
+**AuctionStatus Enum:**
+- `not_started` - Auction hasn't begun
+- `running` - Auction is active
+- `selling` - Currently selling a plot
+- `paused` - Temporarily paused
+- `completed` - Auction finished
+- `waiting_for_next` - Between plot auctions
+
+<Note>
+The `_ensure_enum_values()` function is idempotent - it safely adds missing values without failing if they already exist.
+</Note>
+
+## Seeding Initial Data
+
+The `seed.py` script populates the database with teams, plots, policy cards, and auction state.
+
+### What Gets Seeded
+
+- **33 Teams** - Named teams with unique 4-character passcodes
+- **98 Plots** - Land plots with type, area, and pricing
+- **120 Policy Cards** - For rounds 2, 3, 5, 6 (30 questions each)
+- **1 Auction State** - Initial auction configuration
+
+### Run the Seed Script
+
+<Steps>
+  <Step title="Ensure database exists">
+    Database should be created and `DATABASE_URL` set in `.env`
+  </Step>
+
+  <Step title="Run seed script">
+    ```bash
+    uv run seed.py
+    ```
+
+    Or with Python directly:
+    ```bash
+    python seed.py
+    ```
+  </Step>
+
+  <Step title="Verify seed output">
+    You should see:
+    ```
+    Ensuring tables exist...
+    Seeding 33 teams...
+    Seeding 98 plots...
+    Seeding 120 policy cards...
+    Seeding Auction State...
+    Seeding Complete! ✅
+      → 33 teams
+      → 98 plots
+      → 120 policy cards
+      → 1 auction state
+    ```
+  </Step>
+</Steps>
+
+### Seed Script Behavior
+
+**From `seed.py`:**
+
+```python
+async def seed():
+    """Initialize tables and seed all data."""
+    print("Ensuring tables exist...")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.drop_all)  # ⚠️ DROPS existing tables!
+        await conn.run_sync(SQLModel.metadata.create_all)
+        await _ensure_enum_values(conn)
+```
+
+<Warning>
+The seed script **drops all existing tables** before recreating them. Run this only on fresh databases or when you want to completely reset data.
+</Warning>
+
+### Sample Team Data
+
+```python
+TEAMS_DATA = [
+    {"name": "Titan", "passcode": "tn01"},
+    {"name": "Crown", "passcode": "cw02"},
+    {"name": "Apex", "passcode": "ax03"},
+    # ... 30 more teams
+]
+```
+
+Each team gets:
+- Initial budget: **500,000,000** (500 million)
+- Unique 4-character passcode
+
+### Sample Plot Data
+
+```python
+PLOTS_DATA = [
+    {
+        "number": 1,
+        "plot_type": "AGRICULTURE",
+        "total_area": 13342,
+        "actual_area": 9066,
+        "base_price": 1500,
+        "total_plot_price": 20013000,
+    },
+    # ... 97 more plots
+]
+```
+
+## Connection Pooling
+
+The application uses connection pooling for optimal performance:
+
+```python
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,            # Set to True for SQL query logging
+    future=True,
+    pool_size=50,          # Max persistent connections
+    max_overflow=20,       # Additional connections when pool is full
+    connect_args=connect_args,
+)
+```
+
+**Pool Configuration:**
+- **pool_size:** 50 connections
+- **max_overflow:** 20 additional connections
+- **Total capacity:** 70 concurrent connections
+
+### Adjust Pool Size
+
+For high-traffic scenarios, increase pool size:
+
+```python
+engine = create_async_engine(
+    DATABASE_URL,
+    pool_size=100,
+    max_overflow=50,
+)
+```
+
+<Note>
+Ensure PostgreSQL's `max_connections` setting can handle your pool size. Check with:
+
+```sql
+SHOW max_connections;
+```
+
+Default is usually 100. Increase in `postgresql.conf` if needed.
+</Note>
+
+## Session Management
+
+The application uses async sessions via dependency injection:
+
+```python
+async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    async_session = sessionmaker(
+        engine, 
+        class_=AsyncSession, 
+        expire_on_commit=False
+    )
+    async with async_session() as session:
+        yield session
+```
+
+**Usage in endpoints:**
+
+```python
+from database import get_session
+from fastapi import Depends
+
+@router.get("/api/data/teams")
+async def get_teams(session: AsyncSession = Depends(get_session)):
+    result = await session.execute(select(Team))
+    teams = result.scalars().all()
+    return teams
+```
+
+## Troubleshooting
+
+### Connection Issues
+
+| Error | Solution |
+|-------|----------|
+| `FATAL: password authentication failed` | Check username/password in `DATABASE_URL` |
+| `FATAL: database "auctionfest" does not exist` | Create database: `CREATE DATABASE auctionfest;` |
+| `could not connect to server` | Ensure PostgreSQL is running: `sudo systemctl status postgresql` |
+| `SSL connection required` | Add `?sslmode=require` to `DATABASE_URL` |
+| `too many connections` | Reduce `pool_size` or increase PostgreSQL `max_connections` |
+
+### Migration Issues
+
+**Tables not created:**
+
+Manually run `init_db()`:
+
+```python
+import asyncio
+from database import init_db
+
+asyncio.run(init_db())
+```
+
+**Enum type errors:**
+
+Drop and recreate enum types:
+
+```sql
+DROP TYPE IF EXISTS plotstatus CASCADE;
+DROP TYPE IF EXISTS auctionstatus CASCADE;
+```
+
+Then restart the application.
+
+### Check Database Status
+
+```sql
+-- List all tables
+\dt
+
+-- Check table structure
+\d team
+\d plot
+\d auctionstate
+
+-- Count records
+SELECT COUNT(*) FROM team;
+SELECT COUNT(*) FROM plot;
+SELECT COUNT(*) FROM policycard;
+
+-- Check auction state
+SELECT * FROM auctionstate;
+```
+
+## Production Recommendations
+
+- **Backups**: Set up automated backups (pg_dump, cloud provider snapshots)
+- **Monitoring**: Use tools like pgAdmin, DataDog, or AWS RDS Performance Insights
+- **Indexes**: Add indexes on frequently queried columns (team_id, plot_number)
+- **Read Replicas**: For high read traffic, use PostgreSQL read replicas
+- **Connection Limits**: Monitor connection pool usage and adjust as needed
+
+<Warning>
+Never expose PostgreSQL port 5432 directly to the internet. Use firewalls, VPNs, or cloud security groups to restrict access.
+</Warning>

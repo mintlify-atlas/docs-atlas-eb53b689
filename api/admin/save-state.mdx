@@ -1,0 +1,174 @@
+---
+title: 'Save Game State'
+api: 'POST /api/admin/save-state'
+description: 'Create a manual snapshot of the current game state'
+---
+
+## Overview
+
+This endpoint creates a complete snapshot of the current game state, including all auction state, teams, plots, bids, and rebid offers. Snapshots can be used for backup, analysis, or potential restoration.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+<ParamField body="label" type="string" default="">
+  Optional label for the snapshot. If not provided, defaults to:
+  `"Round {current_round} - Plot {current_plot_number}"`
+</ParamField>
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"success"` on completion
+</ResponseField>
+
+<ResponseField name="snapshot_id" type="integer">
+  The database ID of the created snapshot
+</ResponseField>
+
+<ResponseField name="label" type="string">
+  The label assigned to the snapshot
+</ResponseField>
+
+## Snapshot Contents
+
+The snapshot includes complete state for:
+
+### Auction State
+- Current plot number
+- Auction status
+- Current round
+- Active policy question
+- Rebid phase status
+- Round 4 phase and bid queue
+- Policy deltas
+
+### Teams
+For each team:
+- ID, name, passcode
+- Budget and spent amounts
+- Plots won count
+- Ban status
+
+### Plots
+For each plot:
+- ID, number, type
+- Areas and pricing
+- Current bid and adjustments
+- Status and winner
+- Purchase price
+
+### Bids
+For each bid:
+- ID, amount, timestamp
+- Team ID and plot ID
+
+### Rebid Offers
+For each offer:
+- ID, plot number, timestamp
+- Offering team and asking price
+- Status
+
+## Storage
+
+Snapshots are stored in the `game_snapshots` table with:
+- Auto-incrementing ID
+- Timestamp of creation
+- Label for identification
+- Complete JSON snapshot data
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/save-state \
+  -H "Content-Type: application/json" \
+  -d '{
+    "label": "Before Round 4 Resale"
+  }'
+```
+
+## Example Response
+
+```json
+{
+  "status": "success",
+  "snapshot_id": 42,
+  "label": "Before Round 4 Resale"
+}
+```
+
+## Default Label Example
+
+Request without label:
+```bash
+curl -X POST https://your-domain.com/api/admin/save-state \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+Response:
+```json
+{
+  "status": "success",
+  "snapshot_id": 43,
+  "label": "Round 3 - Plot 12"
+}
+```
+
+## Use Cases
+
+- **Manual Backups**: Save state before risky operations
+- **Milestone Markers**: Record state at key game moments
+- **Analysis**: Capture data for post-game review
+- **Testing**: Save baseline states for testing
+- **Recovery Points**: Create restore points before major changes
+
+## Auto-Save vs Manual Save
+
+The system automatically saves state at certain points:
+
+| Trigger | Label Format | Type |
+|---------|-------------|------|
+| Plot sold (auto) | `"Round N - Plot X Sold"` | Auto |
+| Plot sold (manual) | `"Round N - Plot X Sold (Manual Advance)"` | Auto |
+| Plot unsold | `"Round N - Plot X Unsold"` | Auto |
+| Policy adjustment | `"Round N - Adjustment Applied (PX)"` | Auto |
+| Manual save | Custom or default | Manual |
+
+## Listing Snapshots
+
+Use `GET /api/admin/saved-states` to retrieve a list of all saved snapshots with their IDs, labels, and timestamps.
+
+## Storage Considerations
+
+<Info>
+  Snapshots are stored as JSON text in the database. Each snapshot can be several KB depending on:
+  - Number of teams and plots
+  - Bid history size
+  - Number of rebid offers
+  
+  Consider periodic cleanup of old snapshots if storage is a concern.
+</Info>
+
+## Best Practices
+
+1. **Use Descriptive Labels**: Help identify snapshots later
+   - Good: "Before Round 4 Resale"
+   - Good: "End of Round 2 - Pre-Policy"
+   - Bad: "test" or "save1"
+
+2. **Save Before Major Operations**:
+   - Before starting Round 4 resale
+   - Before applying controversial adjustments
+   - Before using `/reset`
+   - Before ending the game
+
+3. **Regular Checkpoints**: Save after each round completion
+
+4. **Document in Label**: Include relevant context
+   - "After Policy P3 Applied"
+   - "Post-Dispute Resolution"
+   - "Final State Before Awards"

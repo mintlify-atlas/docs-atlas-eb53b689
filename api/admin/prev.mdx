@@ -1,0 +1,110 @@
+---
+title: 'Previous Plot'
+api: 'POST /api/admin/prev'
+description: 'Go back to the previous plot'
+---
+
+## Overview
+
+This endpoint allows the admin to navigate back to the previous plot. It reverses the sale of the current plot, refunds the winning team, and reactivates the previous plot for rebidding.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+No request body required.
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"reversed"` on success, or `"error"` if already at first plot
+</ResponseField>
+
+<ResponseField name="new_plot" type="integer">
+  The plot number that is now active
+</ResponseField>
+
+<ResponseField name="detail" type="string">
+  Error message: `"Already at the first plot"`
+</ResponseField>
+
+## Constraints
+
+Cannot go back from plot 1 - returns error if `current_plot_number <= 1`.
+
+## State Changes
+
+### Current Plot
+- Status → `PENDING`
+- Bid history retained but plot reopened for bidding
+
+### Previous Plot
+- Status → `ACTIVE`
+- If it was sold:
+  - Winner team's `spent` decreased by bid amount
+  - Winner team's `plots_won` decremented
+  - Winner team refunded via WebSocket update
+
+### Auction State
+- `current_plot_number` decremented by 1
+- Status → `RUNNING`
+
+## WebSocket Events Emitted
+
+<ResponseField name="team_update" type="event">
+  Broadcast to `auction_room` if previous plot was sold:
+  - `team_id`: Refunded team ID
+  - `spent`: Updated spent amount
+  - `budget`: Team budget
+  - `plots_won`: Updated plots won count
+</ResponseField>
+
+<ResponseField name="auction_state_update" type="event">
+  Broadcast with:
+  - `status`: `RUNNING`
+  - `current_plot_number`: Previous plot number
+  - `current_round`: Current round
+  - `current_plot`: Complete previous plot object
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/prev
+```
+
+## Example Response
+
+```json
+{
+  "status": "reversed",
+  "new_plot": 4
+}
+```
+
+## Error Response
+
+```json
+{
+  "status": "error",
+  "detail": "Already at the first plot"
+}
+```
+
+## Use Cases
+
+- Correcting mistakes in plot advancement
+- Reopening a plot due to disputes
+- Testing and demonstration purposes
+- Handling technical issues during live auction
+
+## Important Notes
+
+<Warning>
+  - This endpoint refunds teams but does NOT delete bid history
+  - Bid records remain in the database
+  - Use with caution during live auctions as it affects team finances
+  - Consider announcing the reversal to all participants
+</Warning>

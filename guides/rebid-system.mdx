@@ -1,0 +1,403 @@
+---
+title: Round 4 rebid system
+description: Learn how the resale marketplace and rebidding mechanics work in Round 4
+---
+
+## Overview
+
+Round 4 introduces a unique two-phase system where teams can resell plots they've won and rebid on plots that go back to auction. This creates a secondary marketplace and gives teams flexibility to optimize their portfolios.
+
+## Round 4 phases
+
+Round 4 has two distinct phases:
+
+<Steps>
+  <Step title="Sell Phase">
+    Teams list plots for sale with an asking price.
+    
+    - Duration: Set by admin (typically 5 minutes)
+    - Teams can list any plots they currently own
+    - Asking price: 0-10% markup over current value
+    - Other teams can buy listed plots instantly
+    - Sellers can cancel unsold listings
+  </Step>
+
+  <Step title="Bid Phase">
+    Unsold listings and completely unsold plots go to auction.
+    
+    - Admin starts this phase manually
+    - Creates a bid queue: listed plots first, then unsold plots
+    - Normal bidding rules apply
+    - Original sellers can be outbid (they don't own the plot during bidding)
+    - If no one outbids, seller retains plot at original price
+  </Step>
+</Steps>
+
+## Sell phase operations
+
+### Creating a sell offer
+
+**POST /api/rebid/offer**
+
+List a plot you own for sale:
+
+```bash
+curl -X POST http://localhost:8000/api/rebid/offer \
+  -H "Content-Type: application/json" \
+  -d '{
+    "team_id": "550e8400-e29b-41d4-a716-446655440000",
+    "plot_number": 5,
+    "asking_price": 5500000
+  }'
+```
+
+**Validation rules:**
+
+1. ✅ Must own the plot
+2. ✅ Asking price ≥ current value
+3. ✅ Asking price ≤ current value × 1.10 (10% markup limit)
+4. ✅ Rebid phase must be active
+
+From `rebid.py:47-54`:
+
+```python
+current_value = float((plot.current_bid or plot.total_plot_price) + plot.round_adjustment)
+max_allowed = current_value * 1.10
+
+if float(asking_price) < current_value:
+    raise HTTPException(400, "Asking price cannot be below current value")
+if float(asking_price) > max_allowed:
+    raise HTTPException(400, "Asking price exceeds maximum 10% markup")
+```
+
+**Response:**
+
+```json
+{
+  "status": "success",
+  "offer": {
+    "id": "a8f2c1b3-...",
+    "plot_number": 5,
+    "offering_team_id": "550e8400-...",
+    "asking_price": 5500000,
+    "status": "active",
+    "timestamp": "2026-03-02T14:30:00"
+  }
+}
+```
+
+All clients receive `new_rebid_offer` WebSocket event.
+
+### Buying a plot
+
+**POST /api/rebid/buy**
+
+Purchase a listed plot instantly:
+
+```bash
+curl -X POST http://localhost:8000/api/rebid/buy \
+  -H "Content-Type: application/json" \
+  -d '{
+    "team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "offer_id": "a8f2c1b3-..."
+  }'
+```
+
+**Validation rules:**
+
+1. ✅ Offer must be active
+2. ✅ Cannot buy your own plot
+3. ✅ Must have sufficient budget
+4. ✅ Rebid phase must be active
+
+**Financial transfers** (from `rebid.py:132-149`):
+
+```python
+# Buyer
+buyer.spent += offer.asking_price
+buyer.plots_won += 1
+
+# Seller
+seller.spent -= offer.asking_price
+seller.plots_won = max(0, seller.plots_won - 1)
+
+# Plot ownership
+plot.winner_team_id = buyer.id
+plot.current_bid = offer.asking_price
+plot.round_adjustment = 0  # Reset adjustments for new owner
+
+# Offer status
+offer.status = RebidOfferStatus.SOLD
+```
+
+**WebSocket events:**
+- `rebid_offer_sold` - Offer details with buyer info
+- `plot_update` - Updated plot ownership
+- `team_update` (×2) - Buyer and seller balance updates
+
+### Cancelling an offer
+
+**POST /api/rebid/cancel-offer**
+
+Remove your plot from the marketplace:
+
+```bash
+curl -X POST http://localhost:8000/api/rebid/cancel-offer \
+  -H "Content-Type: application/json" \
+  -d '{
+    "team_id": "550e8400-e29b-41d4-a716-446655440000",
+    "offer_id": "a8f2c1b3-..."
+  }'
+```
+
+<Info>
+  You can only cancel during the sell phase. Once bidding phase starts, cancellation is not allowed.
+</Info>
+
+Emits `rebid_offer_cancelled` WebSocket event.
+
+### Viewing active offers
+
+**GET /api/rebid/offers**
+
+Fetch all plots currently for sale:
+
+```bash
+curl http://localhost:8000/api/rebid/offers
+```
+
+Response includes enriched data:
+
+```json
+[
+  {
+    "id": "a8f2c1b3-...",
+    "plot_number": 5,
+    "offering_team_id": "550e8400-...",
+    "team_name": "Team Alpha",
+    "asking_price": 5500000,
+    "plot_value": 5000000,
+    "status": "active",
+    "timestamp": "2026-03-02T14:30:00"
+  }
+]
+```
+
+## Bid phase mechanics
+
+### Starting the bid phase
+
+Admin triggers the transition from sell to bid phase:
+
+**POST /api/admin/start-round4-bidding**
+
+This endpoint (from `admin.py:1103-1226`):
+
+1. Closes the marketplace (rebid_phase_active = false)
+2. Finds all unsold rebid offers (status = ACTIVE)
+3. Finds all completely unsold plots from earlier rounds
+4. Creates two queues:
+   - **Rebid queue**: Plots with unsold listings
+   - **Unsold queue**: Plots never won
+5. Combines queues: rebid plots first, then unsold plots
+6. Marks offers as CANCELLED (not SOLD yet)
+7. Sets the first plot in queue as ACTIVE
+8. Broadcasts `round4_phase_update` with bid queue
+
+### Bid queue example
+
+If plots 5, 12, and 23 were listed but unsold, and plots 1 and 8 were never won:
+
+```json
+{
+  "phase": "bid",
+  "bid_queue": [5, 12, 23, 1, 8]
+}
+```
+
+The auction will proceed through these plots in order.
+
+### Seller floor price
+
+For plots with cancelled rebid offers, the asking price becomes the floor:
+
+From `admin.py:1156-1162`:
+
+```python
+if plot.current_bid is not None:
+    plot.purchase_price = plot.current_bid  # Backup original value
+else:
+    plot.purchase_price = plot.total_plot_price + plot.round_adjustment
+
+plot.current_bid = offer.asking_price  # Set floor to asking price
+```
+
+This means:
+- Original seller retains ownership initially
+- Others must bid above the asking price
+- If no one bids higher, seller keeps plot at original price
+
+### Bidding restrictions
+
+Original sellers **cannot bid** on plots they're selling:
+
+From `socket_manager.py:364-383`:
+
+```python
+if state.round4_phase == "bid":
+    seller_offer = await session.exec(
+        select(RebidOffer).where(
+            RebidOffer.plot_number == plot.number,
+            RebidOffer.status == RebidOfferStatus.CANCELLED
+        )
+    ).first()
+    
+    if seller_offer and seller_offer.offering_team_id == team.id:
+        return {"message": "You cannot bid on a plot you are selling!"}
+```
+
+### Unsold rebid outcome
+
+If no one outbids the seller:
+
+From `admin.py:482-491`:
+
+```python
+is_unsold_rebid = (
+    seller_offer
+    and current_plot.winner_team_id == seller_offer.offering_team_id
+)
+
+if is_unsold_rebid:
+    # Revert current_bid to original purchase price
+    if current_plot.purchase_price is not None:
+        current_plot.current_bid = current_plot.purchase_price
+```
+
+The plot reverts to its original value and stays with the seller.
+
+## Complete Round 4 workflow
+
+### Admin perspective
+
+```bash
+# 1. Set round to 4
+curl -X POST http://localhost:8000/api/admin/set-round \
+  -d '{"round": 4}'
+
+# 2. Start sell phase
+curl -X POST http://localhost:8000/api/admin/start-round4-sell
+
+# 3. Wait for teams to list plots (e.g., 5 minutes)
+sleep 300
+
+# 4. Start bidding phase
+curl -X POST http://localhost:8000/api/admin/start-round4-bidding
+
+# Response shows bid queue
+{
+  "status": "success",
+  "phase": "bid",
+  "bid_queue": [5, 12, 23, 1, 8]
+}
+
+# 5. Proceed through queue with normal /sell or /next
+curl -X POST http://localhost:8000/api/admin/sell
+```
+
+### Team perspective
+
+```javascript
+import io from "socket.io-client";
+
+const socket = io("http://localhost:8000");
+const teamId = "<your-team-id>";
+
+socket.on("connect", () => {
+  socket.emit("join_auction", { team_id: teamId });
+});
+
+// Monitor Round 4 phase changes
+socket.on("round4_phase_update", (data) => {
+  console.log(`Round 4 phase: ${data.phase}`);
+  
+  if (data.phase === "sell") {
+    console.log("Marketplace is open!");
+    // Show UI for listing plots
+  } else if (data.phase === "bid") {
+    console.log(`Bidding on: ${data.bid_queue.join(", ")}`);
+    // Normal bidding UI
+  }
+});
+
+// Listen for marketplace activity
+socket.on("new_rebid_offer", (offer) => {
+  console.log(`${offer.team_name} listed plot ${offer.plot_number} for ₹${offer.asking_price}`);
+});
+
+socket.on("rebid_offer_sold", (offer) => {
+  console.log(`Plot ${offer.plot_number} sold to ${offer.buyer_name}`);
+});
+
+socket.on("rebid_offer_cancelled", (offer) => {
+  console.log(`${offer.team_name} cancelled listing for plot ${offer.plot_number}`);
+});
+
+// Sell phase: List a plot
+function listPlot(plotNumber, askingPrice) {
+  fetch("http://localhost:8000/api/rebid/offer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      team_id: teamId,
+      plot_number: plotNumber,
+      asking_price: askingPrice,
+    }),
+  });
+}
+
+// Sell phase: Buy a plot
+function buyPlot(offerId) {
+  fetch("http://localhost:8000/api/rebid/buy", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      team_id: teamId,
+      offer_id: offerId,
+    }),
+  });
+}
+
+// Bid phase: Normal bidding
+function placeBid(plotNumber, amount) {
+  socket.emit("place_bid", {
+    team_id: teamId,
+    plot_number: plotNumber,
+    amount: amount,
+  });
+}
+```
+
+## Strategy tips
+
+<Tip>
+  **Sell phase strategy**: List plots early to maximize visibility. Price competitively (5-7% markup) to increase sale chances.
+</Tip>
+
+<Tip>
+  **Buying strategy**: Monitor offers continuously. Good deals sell quickly. Verify plot value including round adjustments.
+</Tip>
+
+<Tip>
+  **Bid phase strategy**: If you listed a plot, remember you can't bid on it. Budget accordingly for other plots in the queue.
+</Tip>
+
+<Warning>
+  **Markup limit**: The 10% cap is strict. Attempting higher markups will be rejected by the server.
+</Warning>
+
+## Next steps
+
+- [Admin controls](/guides/admin-controls) - Learn how admins manage Round 4
+- [Rebid API reference](/api/rebid/offer) - Complete endpoint documentation
+- [WebSocket events](/api/websocket/server-events) - Round 4 event reference

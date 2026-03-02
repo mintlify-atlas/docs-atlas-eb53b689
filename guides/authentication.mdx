@@ -1,0 +1,196 @@
+---
+title: Team authentication
+description: Authenticate teams using the login endpoint with name and passcode
+---
+
+## Overview
+
+The AuctionFest Backend uses a simple passcode-based authentication system for teams. Each team has a unique name and passcode that must be provided to access the auction system.
+
+## Authentication endpoint
+
+### POST /api/auth/login
+
+Authenticate a team and retrieve their information.
+
+**Request body:**
+
+```json
+{
+  "name": "Team Alpha",
+  "passcode": "alpha123"
+}
+```
+
+**Response:**
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Team Alpha",
+  "passcode": "alpha123",
+  "budget": 500000000.00,
+  "spent": 0.00,
+  "plots_won": 0,
+  "is_banned": false
+}
+```
+
+## Authentication flow
+
+<Steps>
+  <Step title="Send login request">
+    Make a POST request to `/api/auth/login` with the team name and passcode:
+
+    ```bash
+    curl -X POST http://localhost:8000/api/auth/login \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Team Alpha",
+        "passcode": "alpha123"
+      }'
+    ```
+  </Step>
+
+  <Step title="Receive team data">
+    On successful authentication, you'll receive the complete team object including:
+    - Team ID (UUID)
+    - Current budget
+    - Amount spent
+    - Number of plots won
+    - Ban status
+  </Step>
+
+  <Step title="Store team ID">
+    Save the team ID from the response. You'll need it for:
+    - WebSocket connection (join_auction event)
+    - Placing bids
+    - Creating rebid offers
+  </Step>
+</Steps>
+
+## Error handling
+
+The authentication endpoint returns specific error codes:
+
+### 401 Unauthorized - Invalid team name
+
+```json
+{
+  "detail": "Invalid team name"
+}
+```
+
+The team name does not exist in the database.
+
+### 401 Unauthorized - Invalid passcode
+
+```json
+{
+  "detail": "Invalid passcode"
+}
+```
+
+The passcode is incorrect for the given team name.
+
+### 403 Forbidden - Banned team
+
+```json
+{
+  "detail": "Your team has been banned from the auction."
+}
+```
+
+The team has been banned by an administrator and cannot participate.
+
+## Code example
+
+### Python with httpx
+
+```python
+import httpx
+
+BASE_URL = "http://localhost:8000"
+
+async def authenticate_team(name: str, passcode: str):
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.post(
+                f"{BASE_URL}/api/auth/login",
+                json={"name": name, "passcode": passcode}
+            )
+            response.raise_for_status()
+            team = response.json()
+            print(f"Authenticated as {team['name']}")
+            print(f"Budget: ₹{team['budget']:,.0f}")
+            return team
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 401:
+                print("Invalid credentials")
+            elif e.response.status_code == 403:
+                print("Team is banned")
+            return None
+
+# Usage
+team = await authenticate_team("Team Alpha", "alpha123")
+if team:
+    team_id = team["id"]
+```
+
+### JavaScript with fetch
+
+```javascript
+const BASE_URL = "http://localhost:8000";
+
+async function authenticateTeam(name, passcode) {
+  try {
+    const response = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name, passcode }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.detail);
+    }
+
+    const team = await response.json();
+    console.log(`Authenticated as ${team.name}`);
+    console.log(`Budget: ₹${team.budget.toLocaleString()}`);
+    return team;
+  } catch (error) {
+    console.error("Authentication failed:", error.message);
+    return null;
+  }
+}
+
+// Usage
+const team = await authenticateTeam("Team Alpha", "alpha123");
+if (team) {
+  const teamId = team.id;
+}
+```
+
+## Implementation details
+
+The authentication logic is located in `routers/auth.py:14-29`:
+
+1. **Name lookup**: Query the database for a team matching the provided name
+2. **Passcode verification**: Compare the provided passcode with the stored value
+3. **Ban check**: Verify the team is not banned before allowing access
+4. **Return team**: Return the complete team object on success
+
+<Note>
+  Passcodes are stored in plain text in the database. This is suitable for the contest environment but should use proper hashing (bcrypt, argon2) in production.
+</Note>
+
+## Next steps
+
+After authentication:
+
+1. [Connect to WebSocket](/guides/websocket-connection) - Establish real-time connection
+2. [Place bids](/guides/placing-bids) - Participate in the auction
+3. [Use rebid system](/guides/rebid-system) - Buy and sell plots in Round 4

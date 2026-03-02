@@ -1,0 +1,138 @@
+---
+title: 'Cancel sell offer'
+api: 'POST /api/rebid/cancel-offer'
+description: 'Cancel an active sell offer to remove a plot from the marketplace'
+---
+
+Cancel an active sell offer to unsell a plot and remove it from the marketplace. Only the team that created the offer can cancel it.
+
+<Info>This endpoint is only available when the rebid phase is active.</Info>
+
+## Request body
+
+<ParamField path="body.offer_id" type="string" required>
+  The UUID of the offer to cancel.
+</ParamField>
+
+<ParamField path="body.team_id" type="string" required>
+  The UUID of the team requesting the cancellation. Must match the team that created the offer.
+</ParamField>
+
+## Validation rules
+
+### Phase requirement
+
+The rebid (sell) phase must be active. Offers cannot be cancelled outside of this phase.
+
+### Offer status
+
+The offer must exist and have status "ACTIVE". Offers that are already sold or cancelled cannot be cancelled again.
+
+### Ownership verification
+
+Only the team that created the offer can cancel it. The requesting team_id must match offer.offering_team_id.
+
+## Response
+
+<ResponseField name="status" type="string" required>
+  Success indicator. Returns "success".
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Confirmation message: "Offer cancelled."
+</ResponseField>
+
+## WebSocket events
+
+Successful cancellation triggers a WebSocket event to all connected clients:
+
+### rebid_offer_cancelled
+
+Broadcast to `auction_room` with the cancelled offer data:
+
+```json
+{
+  "id": "offer-uuid",
+  "plot_number": 42,
+  "offering_team_id": "team-uuid",
+  "asking_price": 55000,
+  "status": "CANCELLED",
+  "team_name": "Team Alpha",
+  "created_at": "2026-03-02T10:30:00Z"
+}
+```
+
+## Error responses
+
+<ResponseExample>
+
+```json 400 - Phase not active
+{
+  "detail": "Cannot cancel — sell phase is not active."
+}
+```
+
+```json 400 - Missing parameters
+{
+  "detail": "Missing offer_id or team_id."
+}
+```
+
+```json 400 - Invalid offer_id format
+{
+  "detail": "Invalid offer_id format."
+}
+```
+
+```json 400 - Offer not found or closed
+{
+  "detail": "Offer not found or already closed."
+}
+```
+
+```json 403 - Not offer owner
+{
+  "detail": "You can only cancel your own offers."
+}
+```
+
+</ResponseExample>
+
+<RequestExample>
+
+```bash cURL
+curl --request POST \
+  --url http://localhost:8000/api/rebid/cancel-offer \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "offer_id": "offer-uuid",
+    "team_id": "team-uuid"
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "http://localhost:8000/api/rebid/cancel-offer",
+    json={
+        "offer_id": "offer-uuid",
+        "team_id": "team-uuid"
+    }
+)
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/rebid/cancel-offer', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    offer_id: 'offer-uuid',
+    team_id: 'team-uuid'
+  })
+});
+```
+
+</RequestExample>

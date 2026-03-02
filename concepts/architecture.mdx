@@ -1,0 +1,345 @@
+---
+title: "System Architecture"
+description: "Technical architecture of the AuctionFest Backend, covering FastAPI, Socket.IO, and database layers"
+---
+
+## Overview
+
+The AuctionFest Backend is built on a modern async Python stack designed for real-time auction management. The system handles concurrent bidding from multiple teams, dynamic policy adjustments, and complex Round 4 rebid mechanics.
+
+## Core Technology Stack
+
+### FastAPI REST API
+The application uses **FastAPI** as the primary web framework, providing:
+- Async request handling for high concurrency
+- Automatic OpenAPI documentation
+- Type validation via Pydantic models
+- Dependency injection for database sessions
+
+**Entry Point**: `main.py:22`
+```python
+server = FastAPI(title="AU-FEST 2026 Auction", lifespan=lifespan)
+```
+
+### Socket.IO Real-Time Layer
+Real-time bidirectional communication is powered by **Socket.IO** (python-socketio):
+- Async ASGI mode for seamless FastAPI integration
+- Connection pooling and presence tracking
+- Room-based broadcasting to `auction_room`
+- 25s ping timeout with 10s ping interval for stability
+
+**Configuration**: `socket_manager.py:19-21`
+```python
+sio = socketio.AsyncServer(
+    async_mode="asgi", 
+    cors_allowed_origins="*", 
+    ping_timeout=25, 
+    ping_interval=10
+)
+```
+
+**Mount Point**: `main.py:50`
+```python
+app = socketio.ASGIApp(sio, server)
+```
+
+### Database Layer
+The database layer uses **SQLModel** (combining SQLAlchemy + Pydantic) with **asyncpg** for async PostgreSQL access:
+
+- **Engine**: Async PostgreSQL with `asyncpg` driver
+- **Connection Pool**: 50 connections, 20 max overflow
+- **Session Management**: Async context managers via `get_session()`
+- **Models**: Declarative SQLModel tables with type safety
+
+**Database Configuration**: `database.py:40-47`
+```python
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    future=True,
+    pool_size=50,
+    max_overflow=20,
+    connect_args=connect_args,
+)
+```
+
+**Session Factory**: `database.py:75-78`
+```python
+async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with async_session() as session:
+        yield session
+```
+
+## Router Organization
+
+The API is organized into four functional routers:
+
+### Auth Router (`/api/auth`)
+**File**: `routers/auth.py`
+
+Handles team authentication:
+- `POST /login` - Team login with name and passcode
+- Validates credentials against Team table
+- Checks for banned teams
+
+### Data Router (`/api/data`)
+**File**: `routers/data.py`
+
+Provides read-only data access:
+- `GET /plots` - All plots ordered by number
+- `GET /teams` - All teams ordered by budget
+- `GET /team/{team_id}` - Single team details
+- `GET /connected` - Connected client count and list
+- `GET /bids/recent` - Last 50 bids for live feed
+- `GET /rebid-offers` - Active rebid offers
+- `GET /rebid-offers-sold` - Sold rebid history
+
+### Admin Router (`/api/admin`)
+**File**: `routers/admin.py`
+
+Provides all auction control operations:
+- **Auction Control**: start, pause, sell, next, prev
+- **Round Management**: set-round, start-round4-sell, start-round4-bidding
+- **Policy System**: push-question, adjust-plot, undo-adjustment
+- **State Management**: save-state, restore-state, reset
+- **Team Management**: toggle-ban, disconnect
+- **Theme Management**: theme update and reset
+
+### Rebid Router (`/api/rebid`)
+**File**: `routers/rebid.py`
+
+Handles Round 4 rebid marketplace:
+- `POST /offer` - List a plot for sale
+- `POST /buy` - Purchase a listed plot
+- `POST /cancel-offer` - Cancel (unsell) a listing
+- `GET /offers` - Get all active offers with enriched data
+
+## Component Interaction Flow
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        Client Layer                          │
+│  (React Frontends: Team App, Admin Panel, Spectator View)  │
+└─────────────────┬───────────────────────────────────────────┘
+                  │
+                  │ HTTP/REST + WebSocket
+                  ▼
+┌─────────────────────────────────────────────────────────────┐
+│                     FastAPI Application                      │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │   Socket.IO ASGI Wrapper (socketio.ASGIApp)          │  │
+│  │   - Handles WebSocket connections                     │  │
+│  │   - Broadcasts real-time events                       │  │
+│  │   - Presence tracking by team_id                      │  │
+│  └──────────────────┬───────────────────────────────────┘  │
+│                     │                                        │
+│  ┌──────────────────▼───────────────────────────────────┐  │
+│  │   FastAPI Server (REST API Routes)                   │  │
+│  │   - /api/auth    (Team authentication)               │  │
+│  │   - /api/data    (Read-only queries)                 │  │
+│  │   - /api/admin   (Auction control)                   │  │
+│  │   - /api/rebid   (Round 4 marketplace)               │  │
+│  └──────────────────┬───────────────────────────────────┘  │
+│                     │                                        │
+│                     │ Dependency Injection                   │
+│                     ▼                                        │
+│  ┌─────────────────────────────────────────────────────┐   │
+│  │   Database Layer (SQLModel + asyncpg)               │   │
+│  │   - Async session management                        │   │
+│  │   - Connection pooling (50 + 20 overflow)           │   │
+│  │   - Transaction handling                            │   │
+│  └──────────────────┬──────────────────────────────────┘   │
+└────────────────────┼────────────────────────────────────────┘
+                     │
+                     │ SQL Queries
+                     ▼
+┌─────────────────────────────────────────────────────────────┐
+│              PostgreSQL Database                             │
+│  - Teams, Plots, Bids, AuctionState                         │
+│  - RebidOffers, PolicyCards, GameSnapshots                  │
+│  - AdjustmentHistory                                         │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## Key Architectural Patterns
+
+### 1. Async Session Management
+All database operations use async context managers to prevent session leaks:
+
+```python
+# Via dependency injection in routes
+async def endpoint(session: AsyncSession = Depends(get_session)):
+    result = await session.exec(select(Team))
+    # Session automatically closed after request
+
+# Manual session creation in background tasks
+from database import engine
+from sqlalchemy.orm import sessionmaker
+
+async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+async with async_session() as session:
+    # Perform operations
+    await session.commit()
+```
+
+### 2. Real-Time State Broadcasting
+All state changes emit Socket.IO events to the `auction_room`:
+
+**Pattern**: `routers/admin.py` throughout
+```python
+# Update database
+state.status = AuctionStatus.SELLING
+await session.commit()
+
+# Broadcast to all connected clients
+await sio.emit(
+    "auction_state_update",
+    serialize({"status": state.status, ...}),
+    room="auction_room"
+)
+```
+
+### 3. Presence Tracking by Team ID
+The system tracks connected clients by `team_id` rather than socket ID to handle reconnections:
+
+**Implementation**: `socket_manager.py:32-34`
+```python
+_team_presence: dict[str, dict] = {}  # team_id -> {sid, team_name}
+_other_clients: dict[str, dict] = {}  # sid -> {role, team_name}
+_sid_to_team: dict[str, str] = {}    # sid -> team_id (reverse lookup)
+```
+
+**Last Login Wins**: When a team reconnects, the new session kicks the old one (`socket_manager.py:161-178`)
+
+### 4. Singleton Auction State
+The `AuctionState` table uses a singleton pattern (always ID=1) to track global auction state:
+
+**Helper Function**: `routers/admin.py:48-60`
+```python
+async def get_auction_state(session: AsyncSession) -> AuctionState:
+    stmt = select(AuctionState).where(AuctionState.id == 1)
+    result = await session.exec(stmt)
+    state = result.first()
+    if not state:
+        state = AuctionState(id=1, current_plot_number=1, status=AuctionStatus.NOT_STARTED)
+        session.add(state)
+        await session.commit()
+    return state
+```
+
+### 5. Data Serialization for Socket.IO
+Custom recursive serializer handles UUID, Decimal, and datetime conversion:
+
+**Implementation**: `socket_manager.py:66-78`
+```python
+def serialize(data):
+    if isinstance(data, uuid.UUID):
+        return str(data)
+    if isinstance(data, Decimal):
+        return float(data)
+    if isinstance(data, datetime):
+        return data.isoformat()
+    # Recursive handling for dicts and lists
+```
+
+## Database Connection Handling
+
+### URL Processing
+The system automatically handles various PostgreSQL URL formats from cloud providers:
+
+**Logic**: `database.py:12-21`
+- Converts `postgres://` → `postgresql+asyncpg://`
+- Converts `postgresql://` → `postgresql+asyncpg://`
+- Ensures asyncpg driver is used
+
+### SSL Configuration
+Automatic SSL context configuration for cloud databases:
+
+**Logic**: `database.py:24-38`
+- Detects SSL indicators in URL
+- Creates SSL context with verification disabled (for self-signed certs)
+- Strips query parameters to prevent driver conflicts
+
+### Connection Pooling
+- **pool_size**: 50 concurrent connections
+- **max_overflow**: 20 additional connections under load
+- **Total capacity**: 70 connections maximum
+
+**Purpose**: Supports high concurrency during active bidding
+
+## Application Lifecycle
+
+### Startup
+**Lifespan Context**: `main.py:10-18`
+```python
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    try:
+        await init_db()  # Create tables and ensure enum values
+    except Exception as e:
+        print(f"CRITICAL: Database initialization failed: {e}")
+    yield
+    # Shutdown (if needed)
+```
+
+**Database Initialization**: `database.py:50-72`
+- Creates all SQLModel tables
+- Ensures PostgreSQL enum values exist (handles migrations)
+- Adds missing enum values without errors
+
+### CORS Configuration
+**Middleware**: `main.py:24-32`
+- Allows all origins (`*`)
+- No credentials (incompatible with wildcard)
+- All methods and headers allowed
+
+## Performance Considerations
+
+### Async Everywhere
+- All routes are `async def`
+- All database calls use `await`
+- Socket.IO uses async event handlers
+- Background tasks use `asyncio.sleep()` instead of blocking
+
+### Connection Pool Sizing
+Pool size (50) is tuned for:
+- ~30 concurrent team connections
+- ~10 admin/spectator connections  
+- ~10 background tasks (auto-advance, auto-save)
+
+### Query Optimization
+- Indexes on `Team.name`, `Plot.number`, `Bid.plot_id`
+- Foreign key relationships for efficient joins
+- Limited bid history queries (LIMIT 50)
+
+## Security Features
+
+1. **Admin Password Protection**: Environment variable `ADMIN_PASSWORD` (`routers/admin.py:31`)
+2. **Team Banning**: `is_banned` flag prevents login and kicks active sessions
+3. **Passcode Authentication**: Simple team-based auth system
+4. **Budget Validation**: Server-side bid validation prevents overspending
+5. **Race Condition Prevention**: Plot number validation in bids (`socket_manager.py:325-332`)
+
+## Error Handling
+
+The system uses FastAPI's exception handling:
+- `HTTPException` for API errors with status codes
+- Socket.IO `bid_error` events for real-time bid validation
+- Try-catch blocks in critical sections with logging
+- Database initialization continues on failure (graceful degradation)
+
+## Logging
+
+Structured logging throughout:
+- Connection events (connect, disconnect, join)
+- Bid events with team and amount
+- Admin actions
+- Error conditions with stack traces
+
+**Logger Setup**: `socket_manager.py:15-17`
+```python
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+```

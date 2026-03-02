@@ -1,0 +1,321 @@
+---
+title: 'Docker Deployment'
+description: 'Deploy AuctionFest Backend using Docker with multi-stage builds and optimized configuration'
+---
+
+## Overview
+
+The AuctionFest Backend uses a multi-stage Docker build with **uv** for fast, deterministic Python dependency installation. The production image runs on Python 3.12 with system dependencies for PostgreSQL (asyncpg), Tesseract OCR, and OpenCV.
+
+## Dockerfile Structure
+
+The Dockerfile uses a two-stage build process:
+
+### Stage 1: Build Dependencies
+
+```dockerfile
+FROM python:3.12-slim AS builder
+
+# Install uv for fast, deterministic installs
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+WORKDIR /app
+
+# Copy dependency files
+COPY pyproject.toml uv.lock ./
+
+# Install production dependencies only
+RUN uv sync --frozen --no-dev --no-install-project
+```
+
+This stage:
+- Uses the official uv binary from Astral
+- Installs only production dependencies (no dev packages)
+- Creates a virtual environment in `/app/.venv`
+
+### Stage 2: Production Runtime
+
+```dockerfile
+FROM python:3.12-slim AS runtime
+
+# System dependencies for asyncpg, opencv, and tesseract
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    tesseract-ocr \
+    libgl1 \
+    libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
+RUN groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid 1000 --create-home appuser
+
+WORKDIR /app
+
+# Copy the virtual environment from builder
+COPY --from=builder /app/.venv /app/.venv
+
+# Ensure the venv is on PATH
+ENV PATH="/app/.venv/bin:$PATH"
+
+# Copy application code
+COPY --chown=appuser:appuser ./ /app/
+
+ENV PYTHONUNBUFFERED=1
+EXPOSE 8000
+
+# Make startup script executable
+RUN chmod +x /app/start.sh
+
+# Switch to non-root user
+USER appuser
+
+# Start via entrypoint script
+CMD ["bash", "/app/start.sh"]
+```
+
+<Note>
+The runtime image includes `libpq5` for PostgreSQL asyncpg driver, `tesseract-ocr` for OCR capabilities, and OpenGL libraries for image processing.
+</Note>
+
+## Building the Image
+
+<Steps>
+  <Step title="Navigate to backend directory">
+    The build context should be the `backend/` directory containing the Dockerfile:
+    
+    ```bash
+    cd backend/
+    ```
+  </Step>
+
+  <Step title="Build the Docker image">
+    Build the image with a tag:
+    
+    ```bash
+    docker build -t auctionfest-backend:latest .
+    ```
+    
+    For production with version tag:
+    
+    ```bash
+    docker build -t auctionfest-backend:1.0.0 .
+    ```
+  </Step>
+
+  <Step title="Verify the build">
+    Check that the image was created successfully:
+    
+    ```bash
+    docker images | grep auctionfest-backend
+    ```
+  </Step>
+</Steps>
+
+## Running the Container
+
+### Basic Run Command
+
+```bash
+docker run -d \
+  --name auctionfest-api \
+  -p 8000:8000 \
+  -e DATABASE_URL="postgresql+asyncpg://user:password@host:5432/auctionfest" \
+  -e SECRET_KEY="your-secret-key-here" \
+  -e ALLOWED_ORIGINS="http://localhost:5173,https://yourdomain.com" \
+  auctionfest-backend:latest
+```
+
+### With Environment File
+
+Create a `.env.prod` file:
+
+```bash
+DATABASE_URL=postgresql+asyncpg://user:password@host:5432/auctionfest
+SECRET_KEY=your-secret-key-here
+ALLOWED_ORIGINS=http://localhost:5173,https://yourdomain.com
+ADMIN_PASSWORD=secure-admin-password
+```
+
+Run with env file:
+
+```bash
+docker run -d \
+  --name auctionfest-api \
+  -p 8000:8000 \
+  --env-file .env.prod \
+  auctionfest-backend:latest
+```
+
+## Port Mapping
+
+The container exposes port **8000** for the FastAPI/uvicorn server:
+
+| Container Port | Host Port | Description |
+|---------------|-----------|-------------|
+| 8000 | 8000 (customizable) | HTTP API and WebSocket connections |
+
+To use a different host port:
+
+```bash
+docker run -p 3001:8000 auctionfest-backend:latest
+```
+
+<Note>
+The `PORT` environment variable can be set to change the internal port, though 8000 is recommended for consistency.
+</Note>
+
+## Volume Mounts
+
+### Application Logs (Optional)
+
+If you want to persist application logs:
+
+```bash
+docker run -d \
+  -v ./logs:/app/logs \
+  -p 8000:8000 \
+  auctionfest-backend:latest
+```
+
+### Database Data (for local PostgreSQL)
+
+If running PostgreSQL in a separate container:
+
+```bash
+# PostgreSQL container
+docker run -d \
+  --name auctionfest-db \
+  -e POSTGRES_PASSWORD=password \
+  -e POSTGRES_DB=auctionfest \
+  -v postgres_data:/var/lib/postgresql/data \
+  postgres:15-alpine
+
+# Backend container linked to database
+docker run -d \
+  --name auctionfest-api \
+  --link auctionfest-db:db \
+  -e DATABASE_URL="postgresql+asyncpg://postgres:password@db:5432/auctionfest" \
+  -p 8000:8000 \
+  auctionfest-backend:latest
+```
+
+## Health Checks
+
+The application includes a `/health` endpoint. Add a health check to your Docker run:
+
+```bash
+docker run -d \
+  --name auctionfest-api \
+  --health-cmd="curl -f http://localhost:8000/health || exit 1" \
+  --health-interval=30s \
+  --health-timeout=10s \
+  --health-retries=3 \
+  -p 8000:8000 \
+  auctionfest-backend:latest
+```
+
+Check health status:
+
+```bash
+docker ps --filter name=auctionfest-api
+```
+
+<Warning>
+Ensure `curl` is installed in the image for health checks, or use a Python-based health check script instead.
+</Warning>
+
+## Docker Compose Example
+
+For a complete stack with PostgreSQL:
+
+```yaml
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: auctionfest
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:password@db:5432/auctionfest
+      SECRET_KEY: ${SECRET_KEY}
+      ALLOWED_ORIGINS: http://localhost:5173
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+```
+
+Run with:
+
+```bash
+docker-compose up -d
+```
+
+## Startup Script
+
+The container uses `/app/start.sh` as its entrypoint:
+
+```bash
+#!/bin/bash
+echo "=== System Info ==="
+echo "User: $(whoami)"
+echo "Working directory: $(pwd)"
+echo "Files in /app:"
+ls -F /app
+
+echo "Starting uvicorn server on port ${PORT:-8000}..."
+exec uvicorn main:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1 --log-level info
+```
+
+This script:
+- Displays system information for debugging
+- Starts uvicorn with a single worker (suitable for Socket.IO)
+- Uses the `PORT` environment variable (defaults to 8000)
+
+<Note>
+Single worker mode is required for Socket.IO to maintain WebSocket connections properly.
+</Note>
+
+## Production Considerations
+
+- **Security**: Run as non-root user (already configured as `appuser`)
+- **Logs**: Set `PYTHONUNBUFFERED=1` to ensure logs appear in real-time
+- **Resource Limits**: Add `--memory` and `--cpus` flags for resource constraints
+- **Restart Policy**: Use `--restart unless-stopped` for automatic recovery
+- **SSL/TLS**: Use a reverse proxy (nginx, traefik) for HTTPS termination
+
+### Example Production Run
+
+```bash
+docker run -d \
+  --name auctionfest-api \
+  --restart unless-stopped \
+  --memory="512m" \
+  --cpus="1.0" \
+  -p 8000:8000 \
+  --env-file .env.prod \
+  --health-cmd="python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/health\")' || exit 1" \
+  --health-interval=30s \
+  auctionfest-backend:latest
+```

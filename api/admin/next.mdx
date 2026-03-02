@@ -1,0 +1,120 @@
+---
+title: 'Next Plot'
+api: 'POST /api/admin/next'
+description: 'Manually advance to the next plot'
+---
+
+## Overview
+
+This endpoint manually advances the auction to the next plot. It finalizes the current plot, updates team budgets, and activates the next unsold plot. In Round 4 bid phase, it follows the bid queue order.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+No request body required.
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"advanced"` on success
+</ResponseField>
+
+<ResponseField name="new_plot" type="integer">
+  The plot number that is now active
+</ResponseField>
+
+## State Changes
+
+### Current Plot
+- Status → `SOLD` (if has winner) or `UNSOLD`
+- For sold plots: Winner team's `spent` and `plots_won` updated
+- For Round 4 rebids: Original seller receives payment if plot sold
+- For unsold Round 4 rebids: Current bid reverted to original price
+
+### Next Plot
+- Status → `ACTIVE`
+- Auction status → `RUNNING`
+- If no more plots available: Auction status → `PAUSED`
+
+### Game State
+- Auto-saves snapshot with label indicating manual advance
+
+## Plot Selection Logic
+
+**Round 4 Bid Phase:**
+- Follows `round4_bid_queue` order
+- Advances through rebid offers first, then unsold plots
+
+**Normal Rounds:**
+- Sequential advancement (plot N → plot N+1)
+- Automatically skips plots that already have a winner
+- Stops when all plots are processed
+
+## WebSocket Events Emitted
+
+<ResponseField name="plot_update" type="event">
+  Updates current plot status (sold/unsold)
+</ResponseField>
+
+<ResponseField name="team_update" type="event">
+  Updates winner team's budget and plots won (if sold)
+</ResponseField>
+
+<ResponseField name="team_update" type="event">
+  Updates seller team's budget (for Round 4 rebids)
+</ResponseField>
+
+<ResponseField name="rebid_offer_sold" type="event">
+  Emitted if Round 4 rebid plot was sold with:
+  - Offer details
+  - `buyer_team_id`: New owner
+  - `buyer_name`: New owner name
+</ResponseField>
+
+<ResponseField name="plot_sold_summary" type="event">
+  Emitted when plot is sold with:
+  - `plotNumber`: Plot number
+  - `teamId`: Winning team ID
+  - `price`: Final sale price
+</ResponseField>
+
+<ResponseField name="auction_state_update" type="event">
+  Broadcast with:
+  - `status`: New auction status
+  - `current_plot_number`: New current plot number
+  - `current_round`: Current round
+  - `current_plot`: Complete next plot object
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/next
+```
+
+## Example Response
+
+```json
+{
+  "status": "advanced",
+  "new_plot": 6
+}
+```
+
+## Use Cases
+
+- Manually advancing without waiting for sell countdown
+- Skipping the automatic 5-second delay
+- Quick progression during testing
+- Recovering from paused or interrupted sales
+
+## Difference from `/sell`
+
+| Feature | `/sell` | `/next` |
+|---------|---------|----------|
+| Countdown | 5-second automatic delay | Immediate |
+| Use case | Normal auction flow | Manual control |
+| Label | Auto-saved | "Manual Advance" label |

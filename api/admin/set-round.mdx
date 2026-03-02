@@ -1,0 +1,128 @@
+---
+title: 'Set Round'
+api: 'POST /api/admin/set-round'
+description: 'Change the current round number and configure round-specific features'
+---
+
+## Overview
+
+This endpoint updates the current round number and configures round-specific features. When setting Round 4, it automatically enables the rebid (resale) phase.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+<ParamField body="round" type="integer" required>
+  The round number to set (typically 1-6)
+</ParamField>
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"success"` on completion
+</ResponseField>
+
+<ResponseField name="round" type="integer">
+  The round number that was set
+</ResponseField>
+
+## State Changes
+
+### All Rounds
+- `current_round` → specified round number
+
+### Round 4 Specific
+When `round = 4`:
+- `round4_phase` → `"sell"`
+- `rebid_phase_active` → `true`
+- `round4_bid_queue` → `null` (cleared)
+
+## WebSocket Events Emitted
+
+<ResponseField name="round_change" type="event">
+  Broadcast to `auction_room` with:
+  - `current_round`: New round number
+</ResponseField>
+
+### Round 4 Additional Events
+
+<ResponseField name="round4_phase_update" type="event">
+  Emitted when entering Round 4:
+  - `phase`: `"sell"`
+</ResponseField>
+
+<ResponseField name="rebid_phase_update" type="event">
+  Emitted when entering Round 4:
+  - `is_active`: `true`
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/set-round \
+  -H "Content-Type: application/json" \
+  -d '{
+    "round": 3
+  }'
+```
+
+## Example Response
+
+```json
+{
+  "status": "success",
+  "round": 3
+}
+```
+
+## Round 4 Example
+
+```bash
+curl -X POST https://your-domain.com/api/admin/set-round \
+  -H "Content-Type: application/json" \
+  -d '{
+    "round": 4
+  }'
+```
+
+Response:
+```json
+{
+  "status": "success",
+  "round": 4
+}
+```
+
+This automatically triggers:
+- Rebid marketplace opens for teams to list plots
+- Round 4 phase set to "sell"
+- Bid queue cleared for fresh Round 4 setup
+
+## Round Structure
+
+Typical AuctionFest round structure:
+
+| Round | Description | Special Features |
+|-------|-------------|------------------|
+| 1 | Initial auction | First pass at all plots |
+| 2 | Policy round 1 | Plot adjustments based on policy |
+| 3 | Policy round 2 | Additional policy adjustments |
+| 4 | Resale round | Teams can sell plots, rebid on others |
+| 5 | Policy round 3 | Further adjustments |
+| 6 | Final round | Last chance for remaining plots |
+
+## Use Cases
+
+- Transitioning between auction rounds
+- Starting Round 4 resale marketplace
+- Manual round control during the game
+- Synchronizing round state across all clients
+
+## Notes
+
+- Round number is stored in the database and persisted
+- All clients receive the round update via WebSocket
+- Round 4 has special handling for the resale mechanism
+- Setting round does not automatically advance plots - use with `/start` or `/next`

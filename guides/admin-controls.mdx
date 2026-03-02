@@ -1,0 +1,440 @@
+---
+title: Admin controls
+description: Learn how to manage the auction using admin endpoints and controls
+---
+
+## Overview
+
+Admin controls allow authorized users to manage the auction lifecycle, including starting/pausing the auction, advancing plots, adjusting prices with policy cards, and managing teams.
+
+## Authentication
+
+All admin endpoints require password authentication using the `ADMIN_PASSWORD` environment variable (default: `aufest2026`).
+
+### Verify admin access
+
+**POST /api/admin/verify**
+
+```bash
+curl -X POST http://localhost:8000/api/admin/verify \
+  -H "Content-Type: application/json" \
+  -d '{"password": "aufest2026"}'
+```
+
+Response:
+```json
+{
+  "status": "ok",
+  "message": "Admin access granted"
+}
+```
+
+<Warning>
+  Change the default admin password in production by setting the `ADMIN_PASSWORD` environment variable.
+</Warning>
+
+## Auction lifecycle
+
+### Start the auction
+
+**POST /api/admin/start**
+
+Begins or resumes the auction:
+
+- Sets status to `RUNNING`
+- Activates the current plot
+- Broadcasts `auction_state_update` event
+
+```bash
+curl -X POST http://localhost:8000/api/admin/start
+```
+
+### Pause the auction
+
+**POST /api/admin/pause**
+
+Temporarily pauses bidding:
+
+- Sets status to `PAUSED`
+- Bids are not accepted while paused
+- Broadcasts `auction_state_update` event
+
+```bash
+curl -X POST http://localhost:8000/api/admin/pause
+```
+
+### Get current state
+
+**GET /api/admin/state**
+
+Retrieve complete auction state:
+
+```bash
+curl http://localhost:8000/api/admin/state
+```
+
+Response includes:
+- Current auction status
+- Active plot details
+- Current round number
+- Round 4 phase information
+- Policy deltas
+- Theme configuration
+
+## Plot management
+
+### Initiate sell countdown
+
+**POST /api/admin/sell**
+
+Starts a 5-second countdown before automatically advancing to the next plot:
+
+- Sets status to `SELLING`
+- Background task waits 5 seconds
+- Auto-advances if no new bids
+- New bids cancel the countdown
+
+```bash
+curl -X POST http://localhost:8000/api/admin/sell
+```
+
+<Info>
+  If a bid is placed during the countdown, the auction returns to `RUNNING` status and the auto-advance is canceled.
+</Info>
+
+### Manually advance to next plot
+
+**POST /api/admin/next**
+
+Immediately close the current plot and move to the next:
+
+- Finalizes current plot (marks as SOLD or UNSOLD)
+- Updates winning team's budget and plot count
+- Handles Round 4 resale financial transfers
+- Creates auto-save snapshot
+- Skips plots that are already won
+- Follows Round 4 bid queue if applicable
+
+```bash
+curl -X POST http://localhost:8000/api/admin/next
+```
+
+### Go back to previous plot
+
+**POST /api/admin/prev**
+
+Return to the previous plot:
+
+- Cannot go below plot 1
+- Refunds winning team if plot was sold
+- Decrements team's plots_won counter
+- Reactivates the previous plot
+
+```bash
+curl -X POST http://localhost:8000/api/admin/prev
+```
+
+<Warning>
+  Use `/prev` carefully as it reverses financial transactions. Best used for correcting mistakes immediately after advancing.
+</Warning>
+
+## Round management
+
+### Change round
+
+**POST /api/admin/set-round**
+
+Set the current round number:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/set-round \
+  -H "Content-Type: application/json" \
+  -d '{"round": 4}'
+```
+
+Special behavior for Round 4:
+- Automatically sets `round4_phase` to `"sell"`
+- Enables rebid phase
+- Emits `round4_phase_update` and `rebid_phase_update` events
+
+### Start Round 4 sell phase
+
+**POST /api/admin/start-round4-sell**
+
+Begins the resale marketplace:
+
+- Teams can list plots for sale
+- Other teams can buy listed plots
+- 10% markup limit enforced
+
+```bash
+curl -X POST http://localhost:8000/api/admin/start-round4-sell
+```
+
+### Start Round 4 bidding phase
+
+**POST /api/admin/start-round4-bidding**
+
+Ends sell phase and auctions unsold listings:
+
+1. Closes the marketplace
+2. Collects all unsold rebid offers
+3. Adds completely unsold plots from Round 1
+4. Creates bid queue (listed plots first, then unsold plots)
+5. Begins auctioning through the queue
+
+```bash
+curl -X POST http://localhost:8000/api/admin/start-round4-bidding
+```
+
+Response:
+```json
+{
+  "status": "success",
+  "phase": "bid",
+  "bid_queue": [5, 12, 23, 1, 8]
+}
+```
+
+## Policy card system
+
+### Push a policy question
+
+**POST /api/admin/push-question**
+
+Display a policy question to all clients:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/push-question \
+  -H "Content-Type: application/json" \
+  -d '{
+    "policy_description": "Implement 20% green space requirement"
+  }'
+```
+
+Emits `active_question` event to all clients.
+
+### Adjust plot prices
+
+**POST /api/admin/adjust-plot**
+
+Apply percentage-based price adjustments to plots:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/adjust-plot \
+  -H "Content-Type: application/json" \
+  -d '{
+    "plot_numbers": [1, 2, 3, 5, 8],
+    "adjustment_percent": 15
+  }'
+```
+
+Response:
+```json
+{
+  "status": "success",
+  "transaction_id": "a3f8b2c1-...",
+  "results": [
+    {
+      "plot_number": 1,
+      "round_adjustment": 750000,
+      "old_adjustment": 0
+    }
+  ]
+}
+```
+
+Features:
+- Cumulative adjustments (stack over rounds)
+- Based on current plot value (base price or current bid)
+- Creates adjustment history with transaction ID
+- Auto-saves snapshot with policy reference
+- Emits `plot_adjustment` event for each plot
+
+### Undo last adjustment
+
+**POST /api/admin/undo-adjustment**
+
+Reverse the most recent price adjustment:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/undo-adjustment
+```
+
+Reverts all plots in the last adjustment transaction.
+
+## Game state management
+
+### Save current state
+
+**POST /api/admin/save-state**
+
+Create a manual snapshot:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/save-state \
+  -H "Content-Type: application/json" \
+  -d '{"label": "Before Round 3"}'
+```
+
+Snapshot includes:
+- Auction state
+- All teams with budget and spending
+- All plots with status and prices
+- All bids
+- All rebid offers
+
+### List saved states
+
+**GET /api/admin/saved-states**
+
+```bash
+curl http://localhost:8000/api/admin/saved-states
+```
+
+### Restore a saved state
+
+**POST /api/admin/restore-state**
+
+```bash
+curl -X POST http://localhost:8000/api/admin/restore-state \
+  -H "Content-Type: application/json" \
+  -d '{"snapshot_id": 5}'
+```
+
+<Warning>
+  Restoring a snapshot completely replaces current game state. This cannot be undone.
+</Warning>
+
+## Team management
+
+### Ban a team
+
+**POST /api/admin/teams/{team_id}/toggle-ban**
+
+Ban or unban a team:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/teams/550e8400-e29b-41d4-a716-446655440000/toggle-ban
+```
+
+Effects:
+- Sets `is_banned` flag
+- Forcefully disconnects WebSocket
+- Prevents login and bidding
+
+### Disconnect a team
+
+**POST /api/admin/teams/{team_id}/disconnect**
+
+Force disconnect without banning:
+
+```bash
+curl -X POST http://localhost:8000/api/admin/teams/550e8400-e29b-41d4-a716-446655440000/disconnect
+```
+
+Team can reconnect immediately.
+
+## Hard reset
+
+**POST /api/admin/reset**
+
+<Warning>
+  **DESTRUCTIVE OPERATION** - This cannot be undone!
+</Warning>
+
+Completely resets the auction:
+
+- Deletes all bids
+- Deletes all rebid offers
+- Deletes all adjustment history
+- Resets all plots to PENDING with no winner
+- Resets all teams to zero spent/plots_won
+- Resets auction state to NOT_STARTED, plot 1, round 1
+- Clears policy deltas and Round 4 configuration
+
+```bash
+curl -X POST http://localhost:8000/api/admin/reset
+```
+
+Emits `auction_reset` event to all clients.
+
+## Auto-save points
+
+The system automatically creates snapshots at key moments:
+
+1. **Plot sold/unsold** (auto-advance)
+2. **Plot sold/unsold** (manual advance)
+3. **Policy adjustment applied**
+
+Snapshot labels follow the format:
+- `"Round {round} - Plot {number} Sold"`
+- `"Round {round} - Plot {number} Unsold"`
+- `"Round {round} - Adjustment Applied (P{policy_id})"`
+- `"Round {round} - Plot {number} Sold (Manual Advance)"`
+
+## Best practices
+
+<Tip>
+  **Use sell countdown**: Prefer `/sell` over `/next` to give teams time to place final bids.
+</Tip>
+
+<Tip>
+  **Save before major changes**: Create manual snapshots before starting new rounds or applying policy cards.
+</Tip>
+
+<Tip>
+  **Test adjustments**: Try policy adjustments on a single plot first to verify the percentage and behavior.
+</Tip>
+
+<Warning>
+  **Backup database**: Create PostgreSQL backups before using `/reset` or `/restore-state`.
+</Warning>
+
+## Complete admin workflow
+
+```bash
+# 1. Verify admin access
+curl -X POST http://localhost:8000/api/admin/verify \
+  -d '{"password": "aufest2026"}'
+
+# 2. Check current state
+curl http://localhost:8000/api/admin/state
+
+# 3. Start the auction
+curl -X POST http://localhost:8000/api/admin/start
+
+# 4. Let teams bid...
+
+# 5. Initiate sell countdown
+curl -X POST http://localhost:8000/api/admin/sell
+
+# 6. Auto-advances after 5 seconds (or use /next for immediate)
+
+# 7. Apply policy card in round 2
+curl -X POST http://localhost:8000/api/admin/push-question \
+  -d '{"policy_description": "Green building standards (+20% cost)"}'
+
+curl -X POST http://localhost:8000/api/admin/adjust-plot \
+  -d '{"plot_numbers": [10,11,12], "adjustment_percent": 20}'
+
+# 8. Continue through rounds...
+
+# 9. Start Round 4 resale
+curl -X POST http://localhost:8000/api/admin/set-round -d '{"round": 4}'
+curl -X POST http://localhost:8000/api/admin/start-round4-sell
+
+# 10. Teams list plots for 5 minutes...
+
+# 11. Start bidding on unsold listings
+curl -X POST http://localhost:8000/api/admin/start-round4-bidding
+
+# 12. End game after round 6
+curl -X POST http://localhost:8000/api/admin/end-game
+```
+
+## Next steps
+
+- [Rebid system](/guides/rebid-system) - Understand Round 4 mechanics
+- [Admin API reference](/api/admin/verify) - Detailed endpoint documentation
+- [WebSocket events](/api/websocket/server-events) - Events emitted by admin actions

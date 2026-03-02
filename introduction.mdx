@@ -1,0 +1,133 @@
+---
+title: AU-FEST 2026 Auction Backend
+description: Real-time auction system for land plot bidding with multi-round gameplay and WebSocket support
+---
+
+# Welcome to AU-FEST 2026 Auction Backend
+
+A high-performance, real-time auction backend built with FastAPI and Socket.IO, designed to power the AU-FEST 2026 land plot auction system with seamless bidding, live updates, and comprehensive game state management.
+
+## Overview
+
+The AU-FEST 2026 Auction Backend is a sophisticated auction platform that enables multiple teams to compete for land plots through a real-time bidding system. Built on modern Python technologies, it supports complex auction mechanics including multi-round gameplay, policy-based price adjustments, and resale markets.
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Real-Time Bidding" icon="gavel">
+    WebSocket-powered live bid updates using Socket.IO ensure all participants see bids instantly with zero refresh lag
+  </Card>
+  
+  <Card title="Team Authentication" icon="users">
+    Secure passcode-based team authentication with budget tracking, spend monitoring, and ban management
+  </Card>
+  
+  <Card title="Admin Controls" icon="shield">
+    Comprehensive admin panel to start, pause, advance plots, reset auctions, and manage game state with auto-save functionality
+  </Card>
+  
+  <Card title="Multi-Round System" icon="repeat">
+    Supports 6 rounds with policy cards in rounds 2, 3, 5, and 6 that dynamically adjust plot values based on game events
+  </Card>
+  
+  <Card title="Plot Management" icon="map">
+    98 diverse land plots with status tracking (pending, active, sold, unsold) and detailed property information
+  </Card>
+  
+  <Card title="Budget Tracking" icon="dollar-sign">
+    Real-time team budget monitoring with automatic spend calculation and remaining balance updates
+  </Card>
+  
+  <Card title="Round 4 Resale Market" icon="store">
+    Special round allowing teams to list owned plots for resale, creating a secondary auction marketplace
+  </Card>
+  
+  <Card title="Policy System" icon="file-contract">
+    120 policy cards across multiple rounds that trigger price adjustments with automated transaction history
+  </Card>
+</CardGroup>
+
+## Tech Stack
+
+Built with industry-leading technologies:
+
+- **FastAPI** - High-performance REST API framework with async support
+- **Socket.IO** - Real-time bidirectional WebSocket communication
+- **SQLModel** - Modern ORM with Pydantic validation and async database operations
+- **PostgreSQL** - Production-grade relational database with asyncpg driver
+- **pytest** - Comprehensive testing framework with async support
+- **uvicorn** - Lightning-fast ASGI server
+
+## Architecture Highlights
+
+- **Async-first design** - Leverages Python's asyncio for maximum concurrency
+- **WebSocket rooms** - Efficient broadcasting to auction participants
+- **Transaction safety** - ACID-compliant database operations with rollback support
+- **Auto-save system** - Automatic game state snapshots after each plot sale
+- **Undo functionality** - Revert price adjustments and navigate between plots
+- **Connected client monitoring** - Real-time tracking of active participants
+
+## Get Started
+
+<CardGroup cols={3}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get up and running in 5 minutes with our streamlined setup guide
+  </Card>
+  
+  <Card title="Installation" icon="download" href="/installation">
+    Detailed installation instructions for production deployments
+  </Card>
+  
+  <Card title="API Reference" icon="code" href="/api/auth/login">
+    Complete API documentation for authentication, data endpoints, and WebSocket events
+  </Card>
+</CardGroup>
+
+## Core Concepts
+
+### Auction Flow
+
+1. **Teams authenticate** using unique passcodes and receive their starting budget (₹50 Cr default)
+2. **Admin starts the auction**, activating the first plot
+3. **Teams place bids** via WebSocket, with real-time validation and broadcasting
+4. **Admin advances to next plot** after bidding concludes, automatically calculating winner's spend
+5. **Policy rounds** (2, 3, 5, 6) introduce dynamic price adjustments based on game events
+6. **Round 4 resale market** allows teams to liquidate plots and rebid on others' listings
+
+### Database Models
+
+- **Team** - Bidding teams with budget, spent amount, and plots won
+- **Plot** - Land plots with area, type, price, status, and winner tracking
+- **Bid** - Individual bid records with amount, timestamp, and team reference
+- **AuctionState** - Global auction status including current plot, round, and policy deltas
+- **PolicyCard** - 120 policy descriptions for rounds 2, 3, 5, and 6
+- **RebidOffer** - Round 4 marketplace listings with asking prices
+
+## System Requirements
+
+- Python 3.12 or higher
+- PostgreSQL 12 or higher
+- 512 MB RAM minimum (2 GB recommended for production)
+- Linux, macOS, or Windows with WSL2
+
+## Next Steps
+
+Ready to deploy your own auction system? Choose your path:
+
+<Steps>
+  <Step title="Quick Start">
+    Follow the [Quickstart Guide](/quickstart) to run the server locally in minutes
+  </Step>
+  
+  <Step title="Deep Dive">
+    Read the [Installation Guide](/installation) for production-ready deployment
+  </Step>
+  
+  <Step title="API Integration">
+    Explore the [API Reference](/api/auth/login) to build your frontend client
+  </Step>
+</Steps>
+
+<Note>
+  The backend supports 30+ teams bidding simultaneously with sub-100ms WebSocket latency.
+</Note>

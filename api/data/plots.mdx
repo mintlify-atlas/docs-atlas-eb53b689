@@ -1,0 +1,121 @@
+---
+title: "Get All Plots"
+api: "GET /api/data/plots"
+description: "Retrieve all plots in the auction, ordered by plot number"
+---
+
+This endpoint returns all plots in the auction system, sorted by their plot number in ascending order.
+
+## Response
+
+<ResponseField name="plots" type="array">
+  Array of plot objects
+  
+  <Expandable title="Plot Object">
+    <ResponseField name="id" type="integer">
+      Unique identifier for the plot
+    </ResponseField>
+    
+    <ResponseField name="number" type="integer">
+      Plot number (unique, used for display)
+    </ResponseField>
+    
+    <ResponseField name="plot_type" type="string">
+      Type of plot (e.g., "RESIDENTIAL", "COMMERCIAL")
+    </ResponseField>
+    
+    <ResponseField name="total_area" type="integer">
+      Total area of the plot in square units
+    </ResponseField>
+    
+    <ResponseField name="actual_area" type="integer">
+      Actual usable area of the plot
+    </ResponseField>
+    
+    <ResponseField name="base_price" type="integer">
+      Base price per unit area
+    </ResponseField>
+    
+    <ResponseField name="total_plot_price" type="integer">
+      Total base price for the plot
+    </ResponseField>
+    
+    <ResponseField name="status" type="string">
+      Current status of the plot. Possible values:
+      - `pending` - Not yet available for auction
+      - `active` - Currently being auctioned
+      - `sold` - Successfully sold to a team
+      - `unsold` - Auction completed but no winner
+    </ResponseField>
+    
+    <ResponseField name="current_bid" type="number" default="null">
+      Current highest bid amount (decimal)
+    </ResponseField>
+    
+    <ResponseField name="round_adjustment" type="number">
+      Price adjustment applied during current round (decimal)
+    </ResponseField>
+    
+    <ResponseField name="purchase_price" type="number" default="null">
+      Final purchase price if sold (decimal)
+    </ResponseField>
+    
+    <ResponseField name="winner_team_id" type="string" default="null">
+      UUID of the winning team if sold
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<RequestExample>
+```bash cURL
+curl -X GET "http://localhost:8000/api/data/plots"
+```
+
+```python Python
+import requests
+
+response = requests.get("http://localhost:8000/api/data/plots")
+plots = response.json()
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/data/plots')
+  .then(response => response.json())
+  .then(plots => console.log(plots));
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 - Success
+[
+  {
+    "id": 1,
+    "number": 101,
+    "plot_type": "RESIDENTIAL",
+    "total_area": 1500,
+    "actual_area": 1400,
+    "base_price": 1500,
+    "total_plot_price": 2100000,
+    "status": "sold",
+    "current_bid": 2500000.00,
+    "round_adjustment": 150000.00,
+    "purchase_price": 2500000.00,
+    "winner_team_id": "550e8400-e29b-41d4-a716-446655440000"
+  },
+  {
+    "id": 2,
+    "number": 102,
+    "plot_type": "COMMERCIAL",
+    "total_area": 2000,
+    "actual_area": 1900,
+    "base_price": 2000,
+    "total_plot_price": 3800000,
+    "status": "active",
+    "current_bid": 4000000.00,
+    "round_adjustment": 0.00,
+    "purchase_price": null,
+    "winner_team_id": null
+  }
+]
+```
+</ResponseExample>

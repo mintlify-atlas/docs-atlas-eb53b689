@@ -1,0 +1,62 @@
+---
+title: 'Verify Admin Password'
+api: 'POST /api/admin/verify'
+description: 'Verify the admin password for authentication'
+---
+
+## Overview
+
+This endpoint verifies the admin password and grants access to admin-protected endpoints. It validates the password against the `ADMIN_PASSWORD` environment variable (default: `aufest2026`).
+
+## Authentication
+
+This endpoint does not require prior authentication - it is used to obtain admin access.
+
+## Request
+
+<ParamField body="password" type="string" required>
+  The admin password to verify
+</ParamField>
+
+## Response
+
+<ResponseField name="status" type="string">
+  Always returns `"ok"` on success
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  Confirmation message: `"Admin access granted"`
+</ResponseField>
+
+## Error Responses
+
+<ResponseField name="status_code" type="integer">
+  **401 Unauthorized** - Invalid admin password
+</ResponseField>
+
+<ResponseField name="detail" type="string">
+  Error message: `"Invalid admin password"`
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/verify \
+  -H "Content-Type: application/json" \
+  -d '{
+    "password": "aufest2026"
+  }'
+```
+
+## Example Response
+
+```json
+{
+  "status": "ok",
+  "message": "Admin access granted"
+}
+```
+
+## Side Effects
+
+This endpoint has no side effects - it only validates credentials without modifying any state.

@@ -1,0 +1,93 @@
+---
+title: "Get Recent Bids"
+api: "GET /api/data/bids/recent"
+description: "Retrieve the 50 most recent bids for the live activity feed"
+---
+
+This endpoint returns the most recent 50 bids placed in the auction, ordered by timestamp (newest first). Each bid includes team name and plot number for display in live feeds.
+
+## Response
+
+<ResponseField name="bids" type="array">
+  Array of recent bid objects (maximum 50)
+  
+  <Expandable title="Bid Object">
+    <ResponseField name="amount" type="number">
+      Bid amount as a float
+    </ResponseField>
+    
+    <ResponseField name="team_name" type="string">
+      Name of the team that placed the bid
+    </ResponseField>
+    
+    <ResponseField name="plot_number" type="integer">
+      Plot number that was bid on
+    </ResponseField>
+    
+    <ResponseField name="timestamp" type="string">
+      ISO 8601 formatted timestamp of when the bid was placed
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<RequestExample>
+```bash cURL
+curl -X GET "http://localhost:8000/api/data/bids/recent"
+```
+
+```python Python
+import requests
+
+response = requests.get("http://localhost:8000/api/data/bids/recent")
+bids = response.json()
+for bid in bids[:5]:  # Show first 5
+    print(f"{bid['team_name']} bid {bid['amount']} on plot {bid['plot_number']}")
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/data/bids/recent')
+  .then(response => response.json())
+  .then(bids => {
+    bids.forEach(bid => {
+      console.log(`${bid.team_name}: ${bid.amount} on plot ${bid.plot_number}`);
+    });
+  });
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 - Success
+[
+  {
+    "amount": 5500000.0,
+    "team_name": "Red Dragons",
+    "plot_number": 105,
+    "timestamp": "2026-03-02T14:32:45.123456"
+  },
+  {
+    "amount": 4800000.0,
+    "team_name": "Blue Phoenix",
+    "plot_number": 103,
+    "timestamp": "2026-03-02T14:32:12.654321"
+  },
+  {
+    "amount": 3200000.0,
+    "team_name": "Green Sharks",
+    "plot_number": 105,
+    "timestamp": "2026-03-02T14:31:58.987654"
+  }
+]
+```
+
+```json 200 - No Bids
+[]
+```
+</ResponseExample>
+
+## Notes
+
+- Results are limited to the 50 most recent bids
+- Bids are ordered by timestamp in descending order (newest first)
+- This endpoint performs a join across Bid, Team, and Plot tables
+- Ideal for powering real-time activity feeds and dashboards
+- Decimal bid amounts are converted to floats for JSON serialization

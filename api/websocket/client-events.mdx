@@ -1,0 +1,253 @@
+---
+title: Client Events
+description: WebSocket events sent by clients to the AuctionFest server
+---
+
+These are the events that clients (teams, admins, spectators) can emit to the AuctionFest WebSocket server.
+
+## connect
+
+Triggered automatically when a WebSocket connection is established.
+
+**Handler**: `socket_manager.py:87`
+
+**Payload**: None (automatic Socket.IO event)
+
+**Behavior**:
+- Logs the connection with the socket ID (SID)
+- Does not emit any events back to the client
+- Client must call `join_auction` after connecting to register their presence
+
+**Example**:
+```javascript
+const socket = io('wss://auction.example.com');
+// 'connect' fires automatically
+socket.on('connect', () => {
+  console.log('Connected with ID:', socket.id);
+});
+```
+
+---
+
+## join_auction
+
+Register a client's presence in the auction room. Must be called after establishing a connection.
+
+**Handler**: `socket_manager.py:136`
+
+**Payload**:
+
+<ParamField body="team_id" type="string (UUID)" required>
+  The team's unique identifier. Required for team clients. Mutually exclusive with `role`.
+</ParamField>
+
+<ParamField body="role" type="string" required>
+  The client's role. Use `"admin"` or `"spectator"` for non-team clients. Mutually exclusive with `team_id`.
+</ParamField>
+
+**Behavior**:
+
+1. **For Teams** (`team_id` provided):
+   - Validates the team exists and is not banned
+   - Implements "last login wins" — if the team is already connected from another device, the old session is disconnected with a `connection_rejected` event
+   - Registers the team's presence keyed by `team_id` (not socket ID)
+   - Joins the client to the `auction_room` broadcast room
+   - Sends the current `auction_state_update` to the newly joined client
+   - Broadcasts updated `connection_count` to all clients
+
+2. **For Admin/Spectators** (`role` provided):
+   - Registers the client with their role
+   - Joins the client to the `auction_room` broadcast room
+   - Sends the current `auction_state_update`
+   - Broadcasts updated `connection_count`
+
+**Returns**:
+- `auction_state_update` (to the joining client only)
+- `connection_count` (broadcast to `auction_room`)
+
+**Error Responses**:
+- `banned` event if the team is banned, followed by disconnection
+- `connection_rejected` event sent to the old device if team reconnects from a new device
+
+**Example**:
+```javascript
+// Team client
+socket.emit('join_auction', {
+  team_id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890'
+});
+
+// Admin client
+socket.emit('join_auction', {
+  role: 'admin'
+});
+
+// Spectator client
+socket.emit('join_auction', {
+  role: 'spectator'
+});
+```
+
+---
+
+## place_bid
+
+Submit a bid for the currently active plot.
+
+**Handler**: `socket_manager.py:297`
+
+**Payload**:
+
+<ParamField body="team_id" type="string (UUID)" required>
+  The team placing the bid
+</ParamField>
+
+<ParamField body="amount" type="number" required>
+  The bid amount in rupees (₹)
+</ParamField>
+
+<ParamField body="plot_number" type="number">
+  Optional. The plot number the bid is intended for. Used to prevent race conditions when the plot changes. If provided and doesn't match the current plot, the bid is rejected.
+</ParamField>
+
+**Validation**:
+
+1. **Auction Status**: Must be `RUNNING` or `SELLING`
+2. **Plot Match**: If `plot_number` is provided, it must match `current_plot_number`
+3. **Plot Status**: Current plot must be `ACTIVE`
+4. **Team Exists**: Team ID must be valid
+5. **Team Not Banned**: Team must not be banned
+6. **Round 4 Sell Phase**: Team cannot bid on a plot they are currently selling
+7. **Minimum Bid**:
+   - If there's an existing bid: `current_bid + ₹100,000`
+   - If no bids yet: `total_plot_price + round_adjustment`
+8. **Not Current Winner**: Team cannot bid if they already hold the highest bid
+9. **Sufficient Budget**: `amount <= (team.budget - team.spent)`
+
+**Behavior**:
+- Updates plot's `current_bid` and `winner_team_id`
+- If the auction was in `SELLING` status, reverts it to `RUNNING` (aborts countdown)
+- Creates a `Bid` record in the database
+- Broadcasts `new_bid` event to all clients
+- Broadcasts `plot_update` event with updated plot data
+- If selling countdown was aborted, broadcasts `auction_state_update`
+
+**Returns**:
+- `new_bid` (broadcast to `auction_room`)
+- `plot_update` (broadcast to `auction_room`)
+- `auction_state_update` (broadcast if status changed)
+
+**Error Responses**:
+- `bid_error` with appropriate message:
+  - "Auction is not running"
+  - "Plot has changed. Please bid on the current plot."
+  - "Plot is not active"
+  - "Invalid team"
+  - "Your team has been banned and cannot place bids."
+  - "You cannot bid on a plot you are selling!"
+  - "Minimum bid is ₹{amount}"
+  - "You already hold the highest bid!"
+  - "Insufficient budget"
+
+**Example**:
+```javascript
+socket.emit('place_bid', {
+  team_id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+  amount: 5000000,
+  plot_number: 12  // Optional safeguard
+});
+
+// Listen for responses
+socket.on('new_bid', (data) => {
+  console.log('Bid placed:', data);
+});
+
+socket.on('bid_error', (error) => {
+  console.error('Bid rejected:', error.message);
+});
+```
+
+---
+
+## leave_auction
+
+Explicitly leave the auction room. Removes presence regardless of whether the session is the most recent one.
+
+**Handler**: `socket_manager.py:122`
+
+**Payload**: None
+
+**Behavior**:
+- Removes the client from presence tracking (teams or other clients)
+- Removes the reverse lookup mapping
+- Broadcasts updated `connection_count` to remaining clients
+- Does **not** automatically disconnect the socket — client can rejoin by calling `join_auction` again
+
+**Returns**:
+- `connection_count` (broadcast to `auction_room`)
+
+**Example**:
+```javascript
+// Explicitly leave the auction
+socket.emit('leave_auction');
+```
+
+---
+
+## disconnect
+
+Triggered automatically when a WebSocket connection is closed (network loss, tab closed, etc.).
+
+**Handler**: `socket_manager.py:93`
+
+**Payload**: None (automatic Socket.IO event)
+
+**Behavior**:
+
+1. **For Teams**:
+   - Only removes presence if the disconnecting socket ID is still the **active** one for that team
+   - If the team refreshed their page (new socket ID already replaced the old one), the old disconnect is ignored
+   - This prevents race conditions during page refreshes
+
+2. **For Admin/Spectators**:
+   - Always removes their presence entry
+
+3. Broadcasts updated `connection_count` if presence was actually removed
+
+**Returns**:
+- `connection_count` (broadcast to `auction_room` if presence changed)
+
+**Example**:
+```javascript
+// Automatic event — no need to emit
+socket.on('disconnect', () => {
+  console.log('Disconnected from server');
+});
+```
+
+---
+
+## Connection Flow
+
+**Typical client connection sequence**:
+
+1. Client establishes WebSocket connection → `connect` event fires
+2. Client emits `join_auction` with `team_id` or `role`
+3. Server validates and registers presence
+4. Server sends `auction_state_update` to the client
+5. Server broadcasts `connection_count` to all clients
+6. Client can now emit `place_bid` and receive real-time updates
+
+**Reconnection handling**:
+
+- **Page Refresh**: New socket connects → old socket disconnects
+  - New `join_auction` replaces the old session seamlessly
+  - Old disconnect is ignored (SID mismatch)
+  
+- **Multi-Device Login**: Team logs in from a second device
+  - Server kicks the old device with `connection_rejected`
+  - New device takes over ("last login wins")
+
+**Clean disconnect**:
+
+- Client calls `leave_auction` before closing
+- Or connection drops and `disconnect` fires automatically

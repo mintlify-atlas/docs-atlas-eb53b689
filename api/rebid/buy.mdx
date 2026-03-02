@@ -1,0 +1,211 @@
+---
+title: 'Buy plot from marketplace'
+api: 'POST /api/rebid/buy'
+description: 'Purchase a plot from the marketplace during the rebid phase'
+---
+
+Purchase a plot that is currently listed on the marketplace. The buyer must have sufficient budget and cannot purchase their own plot.
+
+<Info>This endpoint is only available when the rebid phase is active.</Info>
+
+## Request body
+
+<ParamField path="body.team_id" type="string" required>
+  The UUID of the team purchasing the plot.
+</ParamField>
+
+<ParamField path="body.offer_id" type="string" required>
+  The UUID of the offer to purchase.
+</ParamField>
+
+## Validation rules
+
+### Offer availability
+
+The offer must exist and have status "ACTIVE". Sold or cancelled offers cannot be purchased.
+
+### Budget check
+
+The buyer must have sufficient budget:
+```
+available_budget = team.budget - team.spent
+available_budget >= offer.asking_price
+```
+
+### Ownership restriction
+
+Teams cannot purchase their own plots. The buyer's team_id must differ from offer.offering_team_id.
+
+## Financial transfer logic
+
+When a purchase is successful, the following operations occur:
+
+### Buyer updates
+
+- `spent` increases by the asking_price
+- `plots_won` increases by 1
+
+### Seller updates
+
+- `spent` decreases by the asking_price (refund)
+- `plots_won` decreases by 1 (minimum 0)
+
+### Plot updates
+
+- `winner_team_id` transfers to the buyer
+- `current_bid` is set to the asking_price (new baseline)
+- `round_adjustment` is reset to 0
+
+### Offer status
+
+The offer status is set to "SOLD".
+
+## Response
+
+<ResponseField name="status" type="string" required>
+  Success indicator. Returns "success".
+</ResponseField>
+
+<ResponseField name="message" type="string" required>
+  Confirmation message: "Plot purchased successfully!"
+</ResponseField>
+
+## WebSocket events
+
+Successful purchases trigger multiple WebSocket events to all connected clients:
+
+### rebid_offer_sold
+
+Broadcast to `auction_room` with offer data including buyer information:
+
+```json
+{
+  "id": "offer-uuid",
+  "plot_number": 42,
+  "offering_team_id": "seller-uuid",
+  "asking_price": 55000,
+  "status": "SOLD",
+  "buyer_team_id": "buyer-uuid",
+  "buyer_name": "Team Beta"
+}
+```
+
+### plot_update
+
+Broadcast to `auction_room` with updated plot ownership:
+
+```json
+{
+  "number": 42,
+  "winner_team_id": "buyer-uuid",
+  "current_bid": 55000,
+  "round_adjustment": 0
+}
+```
+
+### team_update (×2)
+
+Two events are sent: one for the buyer and one for the seller with their updated financial states:
+
+```json
+{
+  "id": "team-uuid",
+  "name": "Team Name",
+  "budget": 200000,
+  "spent": 55000,
+  "plots_won": 1
+}
+```
+
+## Error responses
+
+<ResponseExample>
+
+```json 400 - Rebid phase not active
+{
+  "detail": "Rebid phase is not active."
+}
+```
+
+```json 400 - Missing parameters
+{
+  "detail": "Missing team_id or offer_id."
+}
+```
+
+```json 400 - Invalid team_id format
+{
+  "detail": "Invalid team_id format."
+}
+```
+
+```json 400 - Invalid offer_id format
+{
+  "detail": "Invalid offer_id format."
+}
+```
+
+```json 404 - Buyer not found
+{
+  "detail": "Buyer team not found."
+}
+```
+
+```json 400 - Offer not available
+{
+  "detail": "Offer no longer available."
+}
+```
+
+```json 400 - Cannot buy own plot
+{
+  "detail": "You cannot buy your own plot."
+}
+```
+
+```json 400 - Insufficient budget
+{
+  "detail": "Insufficient budget."
+}
+```
+
+</ResponseExample>
+
+<RequestExample>
+
+```bash cURL
+curl --request POST \
+  --url http://localhost:8000/api/rebid/buy \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "team_id": "buyer-team-uuid",
+    "offer_id": "offer-uuid"
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "http://localhost:8000/api/rebid/buy",
+    json={
+        "team_id": "buyer-team-uuid",
+        "offer_id": "offer-uuid"
+    }
+)
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/rebid/buy', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    team_id: 'buyer-team-uuid',
+    offer_id: 'offer-uuid'
+  })
+});
+```
+
+</RequestExample>

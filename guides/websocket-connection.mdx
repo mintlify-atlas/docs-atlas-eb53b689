@@ -1,0 +1,288 @@
+---
+title: WebSocket connection
+description: Connect to the auction server using Socket.IO for real-time updates
+---
+
+## Overview
+
+The AuctionFest Backend uses Socket.IO for real-time bidirectional communication. All auction updates, bid notifications, and state changes are broadcast through WebSocket events.
+
+## Connection setup
+
+The WebSocket server runs on the same port as the HTTP API (default: 8000) using Socket.IO with ASGI integration.
+
+### Server configuration
+
+From `socket_manager.py:19-21`:
+
+```python
+sio = socketio.AsyncServer(
+    async_mode="asgi", 
+    cors_allowed_origins="*", 
+    ping_timeout=25, 
+    ping_interval=10
+)
+```
+
+- **CORS**: Allows connections from any origin (wildcard)
+- **Ping timeout**: 25 seconds
+- **Ping interval**: 10 seconds
+
+## Connecting as a team
+
+<Steps>
+  <Step title="Authenticate with REST API">
+    First, authenticate using the `/api/auth/login` endpoint to get your team ID:
+
+    ```bash
+    curl -X POST http://localhost:8000/api/auth/login \
+      -H "Content-Type: application/json" \
+      -d '{"name": "Team Alpha", "passcode": "alpha123"}'
+    ```
+
+    Save the `id` field from the response.
+  </Step>
+
+  <Step title="Connect to Socket.IO">
+    Connect to the WebSocket server:
+
+    ```javascript
+    import io from "socket.io-client";
+
+    const socket = io("http://localhost:8000", {
+      transports: ["websocket", "polling"],
+    });
+    ```
+  </Step>
+
+  <Step title="Join the auction room">
+    After connection, emit the `join_auction` event with your team ID:
+
+    ```javascript
+    socket.on("connect", () => {
+      console.log("Connected to auction server");
+      
+      socket.emit("join_auction", {
+        team_id: "550e8400-e29b-41d4-a716-446655440000"
+      });
+    });
+    ```
+  </Step>
+
+  <Step title="Listen for initial state">
+    The server will send the current auction state immediately after joining:
+
+    ```javascript
+    socket.on("auction_state_update", (state) => {
+      console.log("Current auction status:", state.status);
+      console.log("Current plot:", state.current_plot);
+      console.log("Current round:", state.current_round);
+    });
+    ```
+  </Step>
+</Steps>
+
+## Connecting as admin or spectator
+
+Non-team connections can join with a role instead of a team ID:
+
+```javascript
+socket.emit("join_auction", {
+  role: "admin" // or "spectator"
+});
+```
+
+## Presence tracking
+
+The server tracks connected clients using a presence system:
+
+### How it works
+
+From `socket_manager.py:24-34`:
+
+- **Teams**: Tracked by `team_id` (not socket ID)
+- **Last login wins**: If a team connects from a new device, the old connection is kicked
+- **Page refresh handling**: Seamless reconnection without disrupting the user
+- **Admins/Spectators**: Tracked by socket ID with role information
+
+### Connection count
+
+When you join or leave, all clients receive a `connection_count` event:
+
+```javascript
+socket.on("connection_count", (data) => {
+  console.log(`${data.count} clients connected`);
+  console.log("Connected teams:", data.teams);
+});
+```
+
+## Error handling
+
+### Connection rejected
+
+If your team logs in from another device, you'll receive a `connection_rejected` event:
+
+```javascript
+socket.on("connection_rejected", (data) => {
+  alert(data.message);
+  // "Your team logged in from another device. This session has been disconnected."
+});
+```
+
+### Banned team
+
+If your team is banned, you'll receive a `banned` event and be disconnected:
+
+```javascript
+socket.on("banned", (data) => {
+  alert(data.message);
+  // "Your team has been banned from the auction."
+});
+```
+
+### Disconnection
+
+Handle unexpected disconnections:
+
+```javascript
+socket.on("disconnect", (reason) => {
+  console.log("Disconnected:", reason);
+  
+  if (reason === "io server disconnect") {
+    // Server forcefully disconnected (ban or admin action)
+    alert("You have been disconnected from the auction");
+  } else if (reason === "transport close") {
+    // Network issue - will auto-reconnect
+    console.log("Connection lost, reconnecting...");
+  }
+});
+```
+
+## Complete example
+
+### JavaScript/TypeScript
+
+```javascript
+import io from "socket.io-client";
+
+class AuctionClient {
+  constructor(baseUrl, teamId) {
+    this.socket = io(baseUrl, {
+      transports: ["websocket", "polling"],
+    });
+    this.teamId = teamId;
+    this.setupListeners();
+  }
+
+  setupListeners() {
+    // Connection events
+    this.socket.on("connect", () => {
+      console.log("Connected to auction server");
+      this.socket.emit("join_auction", { team_id: this.teamId });
+    });
+
+    this.socket.on("disconnect", (reason) => {
+      console.log("Disconnected:", reason);
+    });
+
+    // Auction state
+    this.socket.on("auction_state_update", (state) => {
+      console.log("Auction state:", state);
+    });
+
+    // Presence
+    this.socket.on("connection_count", (data) => {
+      console.log(`${data.count} clients connected`);
+    });
+
+    // Bid updates
+    this.socket.on("new_bid", (bid) => {
+      console.log(`${bid.team_name} bid ₹${bid.amount} on plot ${bid.plot_number}`);
+    });
+
+    // Plot updates
+    this.socket.on("plot_update", (data) => {
+      console.log("Plot updated:", data);
+    });
+
+    // Error handling
+    this.socket.on("connection_rejected", (data) => {
+      alert(data.message);
+    });
+
+    this.socket.on("banned", (data) => {
+      alert(data.message);
+    });
+
+    this.socket.on("bid_error", (data) => {
+      console.error("Bid error:", data.message);
+    });
+  }
+
+  placeBid(plotNumber, amount) {
+    this.socket.emit("place_bid", {
+      team_id: this.teamId,
+      plot_number: plotNumber,
+      amount: amount,
+    });
+  }
+
+  disconnect() {
+    this.socket.emit("leave_auction");
+    this.socket.disconnect();
+  }
+}
+
+// Usage
+const client = new AuctionClient("http://localhost:8000", "<your-team-id>");
+
+// Place a bid
+client.placeBid(1, 5000000);
+
+// Clean disconnect
+client.disconnect();
+```
+
+### Python
+
+```python
+import socketio
+import asyncio
+
+sio = socketio.AsyncClient()
+
+@sio.event
+async def connect():
+    print("Connected to auction server")
+    await sio.emit("join_auction", {"team_id": "<your-team-id>"})
+
+@sio.event
+async def disconnect():
+    print("Disconnected from server")
+
+@sio.on("auction_state_update")
+async def on_state_update(data):
+    print(f"Auction status: {data['status']}")
+    print(f"Current plot: {data['current_plot']}")
+
+@sio.on("new_bid")
+async def on_new_bid(data):
+    print(f"{data['team_name']} bid ₹{data['amount']} on plot {data['plot_number']}")
+
+@sio.on("connection_rejected")
+async def on_rejected(data):
+    print(f"Connection rejected: {data['message']}")
+
+async def main():
+    await sio.connect("http://localhost:8000")
+    await sio.wait()
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+## Next steps
+
+- [Place bids](/guides/placing-bids) - Submit bids on active plots
+- [WebSocket events reference](/api/websocket/client-events) - Complete list of events
+- [Server events](/api/websocket/server-events) - Events emitted by the server

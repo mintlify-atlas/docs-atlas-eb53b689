@@ -1,0 +1,618 @@
+---
+title: "Auction Flow & Lifecycle"
+description: "Complete lifecycle of the AuctionFest auction system, from initialization through 6 rounds to completion"
+---
+
+## Auction State Machine
+
+The auction operates as a state machine with the following states:
+
+### Auction States
+
+**Enum Definition**: `models.py:17-23`
+
+<ParamField path="NOT_STARTED" type="string" default="not_started">
+  Initial state. Auction has not begun. Teams can login but cannot bid.
+</ParamField>
+
+<ParamField path="RUNNING" type="string" default="running">
+  Active bidding phase. Current plot is accepting bids.
+</ParamField>
+
+<ParamField path="SELLING" type="string" default="selling">
+  Countdown phase (5 seconds). Last chance for bids before auto-advance.
+</ParamField>
+
+<ParamField path="PAUSED" type="string" default="paused">
+  Manually paused by admin. No bidding allowed.
+</ParamField>
+
+<ParamField path="WAITING_FOR_NEXT" type="string" default="waiting_for_next">
+  Transition state between plots (not actively used in current implementation).
+</ParamField>
+
+<ParamField path="COMPLETED" type="string" default="completed">
+  Auction has ended after Round 6. Game over state.
+</ParamField>
+
+### Plot States
+
+**Enum Definition**: `models.py:10-14`
+
+<ParamField path="PENDING" type="string" default="pending">
+  Plot exists but hasn't been auctioned yet. Waiting in queue.
+</ParamField>
+
+<ParamField path="ACTIVE" type="string" default="active">
+  Currently being auctioned. Accepts bids.
+</ParamField>
+
+<ParamField path="SOLD" type="string" default="sold">
+  Auction completed with a winner. Plot is owned by a team.
+</ParamField>
+
+<ParamField path="UNSOLD" type="string" default="unsold">
+  Auction completed but no bids were placed. Plot remains unowned.
+</ParamField>
+
+## Round Progression
+
+The auction consists of **6 rounds** with special mechanics in Round 4:
+
+```
+Round 1: Initial Auction
+  └─> All plots auctioned sequentially
+  
+Round 2: Policy Round
+  └─> Policy cards affect plot prices
+  
+Round 3: Policy Round
+  └─> More policy adjustments
+  
+Round 4: Rebid Round (Special)
+  ├─> Phase 1: Sell Phase
+  │   └─> Teams list owned plots for resale
+  ├─> Phase 2: Bid Phase
+  │   ├─> Listed plots re-auctioned
+  │   └─> Unsold Round 1 plots auctioned
+  
+Round 5: Policy Round
+  └─> Policy adjustments continue
+  
+Round 6: Final Policy Round
+  └─> Last chance for adjustments
+  └─> Admin calls /end-game → COMPLETED
+```
+
+**State Tracking**: `models.py:85-103`
+```python
+class AuctionState:
+    current_round: int = Field(default=1)
+    round4_phase: Optional[str] = Field(default=None)  # 'sell' | 'bid' | None
+    round4_bid_queue: Optional[str] = Field(default=None)  # JSON array
+    rebid_phase_active: bool = Field(default=False)
+```
+
+## Bidding Process
+
+### Bid Placement Flow
+
+**Socket Event Handler**: `socket_manager.py:297-474`
+
+```
+1. Client emits 'place_bid' event
+   └─> {team_id: UUID, amount: number, plot_number: int}
+   
+2. Server validates auction state
+   ├─> Must be RUNNING or SELLING
+   └─> Plot number must match current_plot_number
+   
+3. Server validates plot status
+   └─> Plot.status must be ACTIVE
+   
+4. Server validates team
+   ├─> Team exists
+   ├─> Team not banned
+   └─> Team not seller (Round 4 bid phase only)
+   
+5. Server validates bid amount
+   ├─> amount >= current_bid + 100000 (₹1 lakh increment)
+   ├─> OR amount >= total_plot_price + round_adjustment (first bid)
+   ├─> amount <= team.budget - team.spent
+   └─> team.id != plot.winner_team_id (can't bid on own plot)
+   
+6. Server accepts bid
+   ├─> plot.current_bid = amount
+   ├─> plot.winner_team_id = team.id
+   ├─> Create Bid record in database
+   └─> If auction was SELLING, revert to RUNNING (abort countdown)
+   
+7. Server broadcasts updates
+   ├─> 'new_bid' event → all clients
+   ├─> 'plot_update' event → all clients
+   └─> 'auction_state_update' if status changed
+```
+
+### Bid Validation Rules
+
+**Implementation**: `socket_manager.py:385-409`
+
+<ResponseField name="Minimum Bid" type="number">
+  - **First bid**: `base_price × area + round_adjustment` or ₹100,000 minimum
+  - **Subsequent bids**: `current_bid + 100,000` (₹1 lakh increment)
+</ResponseField>
+
+<ResponseField name="Budget Check" type="boolean">
+  `amount <= team.budget - team.spent`
+  
+  Teams cannot bid more than their remaining budget.
+</ResponseField>
+
+<ResponseField name="Self-Bid Prevention" type="boolean">
+  `plot.winner_team_id != team.id`
+  
+  Cannot bid on a plot you already lead.
+</ResponseField>
+
+<ResponseField name="Seller Restriction (Round 4 Bid Phase)" type="boolean">
+  Teams cannot bid on plots they are currently selling in the Round 4 rebid queue.
+  
+  **Logic**: `socket_manager.py:364-383`
+</ResponseField>
+
+### Race Condition Prevention
+
+The system prevents bids on stale plots:
+
+**Validation**: `socket_manager.py:325-332`
+```python
+bid_plot_number = data.get("plot_number")
+if bid_plot_number is not None and int(bid_plot_number) != state.current_plot_number:
+    await sio.emit(
+        "bid_error",
+        {"message": "Plot has changed. Please bid on the current plot."},
+        room=sid,
+    )
+    return
+```
+
+Clients include `plot_number` in bid requests. Server rejects bids if the plot has advanced.
+
+## Plot Advancement
+
+### Manual Advance (Admin)
+
+**Endpoint**: `POST /api/admin/next` (`routers/admin.py:455-626`)
+
+```
+1. Close current plot
+   ├─> Set status to SOLD or UNSOLD
+   └─> Handle Round 4 special cases (see below)
+   
+2. Process winner (if plot sold)
+   ├─> team.spent += plot.current_bid
+   ├─> team.plots_won += 1
+   └─> Broadcast 'team_update' and 'plot_sold_summary'
+   
+3. Auto-save game state
+   └─> Create GameSnapshot with label
+   
+4. Determine next plot
+   ├─> Round 4 bid phase: Use round4_bid_queue
+   └─> Normal rounds: Sequential (skip already won plots)
+   
+5. Activate next plot
+   ├─> next_plot.status = ACTIVE
+   ├─> state.current_plot_number = next_plot.number
+   └─> state.status = RUNNING
+   
+6. Broadcast state update
+   └─> 'auction_state_update' event
+```
+
+### Auto-Advance (Sell Countdown)
+
+**Trigger**: `POST /api/admin/sell` (`routers/admin.py:417-452`)
+
+**Background Task**: `auto_advance_plot()` (`routers/admin.py:231-414`)
+
+```
+1. Admin clicks 'Sell'
+   └─> state.status = SELLING
+   
+2. Server broadcasts SELLING state
+   └─> Frontends start 5-second countdown
+   
+3. Background task waits 5 seconds
+   └─> asyncio.sleep(5)
+   
+4. If still SELLING and same plot:
+   └─> Execute same logic as manual advance
+   
+5. If bid placed during countdown:
+   └─> Status reverts to RUNNING
+   └─> Auto-advance cancelled
+```
+
+**Cancellation Logic**: `socket_manager.py:419-423`
+```python
+if state.status == AuctionStatus.SELLING:
+    state.status = AuctionStatus.RUNNING  # Abort countdown
+    session.add(state)
+    was_selling = True
+```
+
+## Round 4 Special Mechanics
+
+Round 4 introduces a two-phase rebid system:
+
+### Phase 1: Sell Phase
+
+**Start**: `POST /api/admin/start-round4-sell` (`routers/admin.py:1088-1100`)
+
+```
+1. Set state flags
+   ├─> round4_phase = "sell"
+   ├─> rebid_phase_active = True
+   └─> round4_bid_queue = null
+   
+2. Teams can list plots
+   └─> POST /api/rebid/offer
+       ├─> Validate ownership
+       ├─> Asking price: current_value to +10% max
+       └─> Create RebidOffer (status=ACTIVE)
+       
+3. Teams can buy instantly
+   └─> POST /api/rebid/buy
+       ├─> Validate budget
+       ├─> Transfer ownership
+       ├─> Seller.spent -= asking_price
+       ├─> Buyer.spent += asking_price
+       └─> RebidOffer.status = SOLD
+       
+4. Teams can cancel listings
+   └─> POST /api/rebid/cancel-offer
+       └─> RebidOffer.status = CANCELLED
+```
+
+**Listing Validation**: `routers/rebid.py:43-54`
+```python
+# Must own the plot
+if plot.winner_team_id != team.id:
+    raise HTTPException(status_code=403, detail="You do not own this plot.")
+
+# Price must be between current value and +10%
+current_value = float((plot.current_bid or plot.total_plot_price) + plot.round_adjustment)
+max_allowed = current_value * 1.10
+
+if float(asking_price) < current_value:
+    raise HTTPException(status_code=400, detail="Asking price below minimum")
+if float(asking_price) > max_allowed:
+    raise HTTPException(status_code=400, detail="Asking price exceeds 10% markup")
+```
+
+### Phase 2: Bid Phase
+
+**Start**: `POST /api/admin/start-round4-bidding` (`routers/admin.py:1103-1225`)
+
+```
+1. Close sell marketplace
+   ├─> rebid_phase_active = False
+   └─> round4_phase = "bid"
+   
+2. Collect unsold listings
+   └─> All RebidOffer.status == ACTIVE
+       ├─> Set status = CANCELLED
+       └─> Add to rebid_queue
+       
+3. Collect unsold Round 1 plots
+   └─> Plot.winner_team_id == null OR status == UNSOLD
+       └─> Add to unsold_queue
+       
+4. Build bid queue
+   ├─> rebid_queue (sorted) + unsold_queue (sorted)
+   └─> state.round4_bid_queue = JSON.dumps(bid_queue)
+   
+5. Prepare listed plots for auction
+   ├─> plot.status = PENDING
+   ├─> plot.purchase_price = current_bid (backup)
+   ├─> plot.current_bid = asking_price (floor price)
+   └─> Delete old Bid records (clean history)
+   
+6. Start auctioning first plot in queue
+   ├─> state.current_plot_number = bid_queue[0]
+   └─> first_plot.status = ACTIVE
+```
+
+**Queue Structure**: `routers/admin.py:1176-1179`
+```python
+# Selling plots first, then unsold plots
+rebid_queue.sort()
+unsold_queue.sort()
+bid_queue = rebid_queue + unsold_queue
+```
+
+### Special Bid Phase Logic
+
+#### Seller Retention on No Bids
+
+If a seller lists their plot but nobody outbids the floor price:
+
+**Logic**: `routers/admin.py:482-491`
+```python
+# Check if winner is the original seller
+seller_offer = # Get CANCELLED offer for this plot
+is_unsold_rebid = (
+    seller_offer and 
+    current_plot.winner_team_id == seller_offer.offering_team_id
+)
+
+if is_unsold_rebid:
+    # Revert current_bid back to original purchase_price
+    if current_plot.purchase_price is not None:
+        current_plot.current_bid = current_plot.purchase_price
+    # No financial changes — seller keeps the plot
+```
+
+This prevents sellers from "buying back" their own plot at the asking price.
+
+#### Successful Rebid Sale
+
+If someone outbids the asking price:
+
+**Logic**: `routers/admin.py:492-540`
+```python
+if current_plot.winner_team_id and current_plot.current_bid:
+    # Charge buyer
+    buyer.spent += current_plot.current_bid
+    buyer.plots_won += 1
+    
+    if seller_offer:
+        # Credit seller with the sale price
+        seller.spent -= current_plot.current_bid
+        seller.plots_won = max(0, seller.plots_won - 1)
+        
+        # Mark offer as sold
+        seller_offer.status = RebidOfferStatus.SOLD
+```
+
+The seller receives the **final bid price**, not just the asking price. This incentivizes competitive listings.
+
+## State Transitions
+
+### Starting the Auction
+
+**Endpoint**: `POST /api/admin/start` (`routers/admin.py:98-127`)
+
+```
+NOT_STARTED → RUNNING
+  ├─> state.status = RUNNING
+  ├─> Plot 1: status = ACTIVE
+  └─> Broadcast 'auction_state_update'
+```
+
+### Pausing the Auction
+
+**Endpoint**: `POST /api/admin/pause` (`routers/admin.py:130-148`)
+
+```
+RUNNING/SELLING → PAUSED
+  ├─> state.status = PAUSED
+  └─> Bidding stops, countdown cancelled
+```
+
+### Ending the Game
+
+**Endpoint**: `POST /api/admin/end-game` (`routers/admin.py:1228-1249`)
+
+```
+Any state → COMPLETED
+  ├─> state.status = COMPLETED
+  ├─> round4_phase = None
+  ├─> rebid_phase_active = False
+  └─> Broadcast final state
+```
+
+### Resetting the Auction
+
+**Endpoint**: `POST /api/admin/reset` (`routers/admin.py:835-884`)
+
+```
+HARD RESET:
+  ├─> Delete all Bids
+  ├─> Delete all RebidOffers
+  ├─> Delete all AdjustmentHistory
+  ├─> Reset all Plots (status=PENDING, winner=null)
+  ├─> Reset all Teams (spent=0, plots_won=0)
+  └─> AuctionState back to defaults (round=1, NOT_STARTED)
+```
+
+## Policy Card System
+
+### Push Question
+
+**Endpoint**: `POST /api/admin/push-question` (`routers/admin.py:909-923`)
+
+```python
+# Admin selects a policy card
+state.current_question = policy_description
+state.current_policy_deltas = None  # Clear previous deltas
+
+# Broadcast to all clients
+await sio.emit('active_question', {"question": policy_description}, room='auction_room')
+```
+
+### Adjust Plots
+
+**Endpoint**: `POST /api/admin/adjust-plot` (`routers/admin.py:937-1033`)
+
+```
+1. Input: plot_numbers[], adjustment_percent
+   └─> e.g., [1, 2, 3], -15% (reduce by 15%)
+   
+2. Calculate adjustment for each plot
+   ├─> base = current_bid OR total_plot_price
+   ├─> adjustment = base × (percent / 100)
+   └─> new_round_adjustment = old + adjustment
+   
+3. Store in AdjustmentHistory
+   └─> transaction_id (UUID) groups all adjustments
+   
+4. Update plot.round_adjustment
+   └─> Affects minimum bid calculation
+   
+5. Persist deltas to state.current_policy_deltas
+   └─> JSON: {"plot_num": delta, ...}
+   
+6. Broadcast 'plot_adjustment' for each plot
+   └─> Frontends update plot prices
+   
+7. Auto-save game state
+   └─> Label includes policy card (e.g., "Round 2 - Adjustment Applied (P1)")
+```
+
+**Undo Last Adjustment**: `POST /api/admin/undo-adjustment` (`routers/admin.py:1036-1085`)
+- Finds newest `transaction_id`
+- Reverts all plots to `old_round_adjustment`
+- Deletes AdjustmentHistory records
+
+## Game Snapshot System
+
+### Auto-Save Points
+
+The system automatically saves snapshots at:
+1. **Plot sold/unsold** (after /next or auto-advance)
+2. **Policy adjustment applied**
+3. **Manual admin save**
+
+**Labels**:
+- `"Round {X} - Plot {Y} Sold"`
+- `"Round {X} - Plot {Y} Unsold"`
+- `"Round {X} - Adjustment Applied (P{id})"`
+- `"Round {X} - Plot {Y} Sold (Manual Advance)"`
+
+### Snapshot Contents
+
+**Data Structure**: `routers/admin.py:160-221`
+
+```json
+{
+  "auction_state": {
+    "current_plot_number": 15,
+    "status": "running",
+    "current_round": 2,
+    "current_question": "Policy X",
+    "rebid_phase_active": false,
+    "round4_phase": null,
+    "round4_bid_queue": null,
+    "current_policy_deltas": "{...}"
+  },
+  "teams": [{"id", "name", "budget", "spent", "plots_won", ...}],
+  "plots": [{"id", "number", "status", "current_bid", "winner_team_id", ...}],
+  "bids": [{"id", "amount", "team_id", "plot_id", "timestamp"}],
+  "rebid_offers": [{"id", "plot_number", "asking_price", "status", ...}]
+}
+```
+
+### Restore State
+
+**Endpoint**: `POST /api/admin/restore-state/{snapshot_id}` (`routers/admin.py:1447+`)
+
+```
+1. Load GameSnapshot by ID
+2. Parse snapshot_data JSON
+3. Delete current data (Bids, RebidOffers, AdjustmentHistory)
+4. Restore AuctionState
+5. Restore Teams (match by UUID, create if missing)
+6. Restore Plots (match by number, create if missing)
+7. Restore Bids (create new with original UUIDs)
+8. Restore RebidOffers (create new with original UUIDs)
+9. Broadcast full state refresh to all clients
+```
+
+## Connection Management
+
+### Join Auction
+
+**Socket Event**: `join_auction` (`socket_manager.py:136-293`)
+
+```
+1. Client connects and emits join_auction
+   └─> {team_id: UUID} OR {role: "admin" | "spectator"}
+   
+2. Check for existing connection
+   └─> If team already connected:
+       ├─> Kick old session ("last login wins")
+       └─> Accept new session
+       
+3. Check if team is banned
+   └─> If banned:
+       ├─> Emit 'banned' event
+       └─> Disconnect immediately
+       
+4. Register presence
+   ├─> _team_presence[team_id] = {sid, team_name}
+   └─> _sid_to_team[sid] = team_id
+   
+5. Enter 'auction_room'
+   
+6. Broadcast connection count update
+   
+7. Send initial state to new client
+   └─> 'auction_state_update' with current plot
+```
+
+### Disconnect Handling
+
+**Socket Event**: `disconnect` (`socket_manager.py:93-118`)
+
+```
+1. Client disconnects (network, close tab, etc.)
+   
+2. Look up team_id from sid
+   
+3. Check if this sid is still the active one
+   └─> If yes: Remove from _team_presence
+   └─> If no: Ignore (page refresh, newer session exists)
+   
+4. Broadcast updated connection count
+```
+
+**Design**: Handles page refreshes gracefully. Stale disconnects are ignored if a newer session has already taken over.
+
+## Error Handling
+
+### Bid Errors
+
+All bid validation failures emit `bid_error` to the bidding client:
+
+```javascript
+// Client receives
+{
+  "message": "Minimum bid is ₹5,000,000"
+}
+```
+
+Common error messages:
+- `"Auction is not running"`
+- `"Plot has changed. Please bid on the current plot."`
+- `"Plot is not active"`
+- `"Minimum bid is ₹{amount}"`
+- `"You already hold the highest bid!"`
+- `"Insufficient budget"`
+- `"You cannot bid on a plot you are selling!"`
+
+### HTTP Errors
+
+REST endpoints use `HTTPException`:
+- `401` - Invalid credentials
+- `403` - Forbidden (banned, not owner)
+- `404` - Resource not found
+- `400` - Validation error
+
+## Performance Notes
+
+- **Bid Validation**: All checks happen in a single DB transaction
+- **Auto-Save**: Runs in background, doesn't block /next or /sell
+- **Broadcast Efficiency**: Single emit to `auction_room` reaches all clients
+- **Query Optimization**: Indexes on frequently queried fields (team.name, plot.number)

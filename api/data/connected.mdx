@@ -1,0 +1,69 @@
+---
+title: "Get Connected Clients"
+api: "GET /api/data/connected"
+description: "Retrieve count and list of currently connected clients via WebSocket"
+---
+
+This endpoint returns real-time information about connected clients, including the total count and team names of connected users.
+
+## Response
+
+<ResponseField name="count" type="integer">
+  Total number of currently connected clients
+</ResponseField>
+
+<ResponseField name="teams" type="array">
+  Array of team names for connected clients
+</ResponseField>
+
+<RequestExample>
+```bash cURL
+curl -X GET "http://localhost:8000/api/data/connected"
+```
+
+```python Python
+import requests
+
+response = requests.get("http://localhost:8000/api/data/connected")
+connected = response.json()
+print(f"Connected clients: {connected['count']}")
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/data/connected')
+  .then(response => response.json())
+  .then(data => {
+    console.log(`Connected: ${data.count}`);
+    console.log('Teams:', data.teams);
+  });
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 - Success
+{
+  "count": 5,
+  "teams": [
+    "Red Dragons",
+    "Blue Phoenix",
+    "Green Sharks",
+    "Yellow Tigers",
+    "Purple Eagles"
+  ]
+}
+```
+
+```json 200 - No Connected Clients
+{
+  "count": 0,
+  "teams": []
+}
+```
+</ResponseExample>
+
+## Notes
+
+- This endpoint tracks WebSocket connections in real-time
+- The count may include duplicate entries if the same team has multiple connections
+- Connection state is managed by the socket manager module
+- Useful for monitoring active participants during live auctions

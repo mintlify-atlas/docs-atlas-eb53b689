@@ -1,0 +1,155 @@
+---
+title: 'Team Login'
+api: 'POST /api/auth/login'
+description: 'Authenticate a team with their name and passcode'
+---
+
+## Endpoint
+
+```
+POST /api/auth/login
+```
+
+Authenticate a team using their name and passcode. Returns team information including budget, spent amount, plots won, and ban status.
+
+## Request Body
+
+<ParamField body="name" type="string" required>
+  The team name (must match exactly)
+</ParamField>
+
+<ParamField body="passcode" type="string" required>
+  The team's authentication passcode
+</ParamField>
+
+## Response
+
+<ResponseField name="id" type="string">
+  Unique team identifier (UUID)
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Team name
+</ResponseField>
+
+<ResponseField name="passcode" type="string">
+  Team passcode (included in response)
+</ResponseField>
+
+<ResponseField name="budget" type="number">
+  Total budget available to the team (default: 500000000)
+</ResponseField>
+
+<ResponseField name="spent" type="number">
+  Amount already spent by the team (default: 0)
+</ResponseField>
+
+<ResponseField name="plots_won" type="integer">
+  Number of plots won by the team (default: 0)
+</ResponseField>
+
+<ResponseField name="is_banned" type="boolean">
+  Whether the team is banned from the auction (default: false)
+</ResponseField>
+
+## Error Responses
+
+<ResponseField name="401" type="object">
+  **Invalid team name**
+  
+  Returned when the team name doesn't exist in the system.
+  
+  ```json
+  {
+    "detail": "Invalid team name"
+  }
+  ```
+</ResponseField>
+
+<ResponseField name="401" type="object">
+  **Invalid passcode**
+  
+  Returned when the passcode doesn't match the team's stored passcode.
+  
+  ```json
+  {
+    "detail": "Invalid passcode"
+  }
+  ```
+</ResponseField>
+
+<ResponseField name="403" type="object">
+  **Team banned**
+  
+  Returned when the team has been banned from the auction.
+  
+  ```json
+  {
+    "detail": "Your team has been banned from the auction."
+  }
+  ```
+</ResponseField>
+
+## Examples
+
+### cURL
+
+```bash
+curl -X POST https://your-api-domain.com/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Team Alpha",
+    "passcode": "secret123"
+  }'
+```
+
+**Success Response (200):**
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Team Alpha",
+  "passcode": "secret123",
+  "budget": 500000000,
+  "spent": 0,
+  "plots_won": 0,
+  "is_banned": false
+}
+```
+
+### Python (httpx)
+
+```python
+import httpx
+
+url = "https://your-api-domain.com/api/auth/login"
+payload = {
+    "name": "Team Alpha",
+    "passcode": "secret123"
+}
+
+response = httpx.post(url, json=payload)
+
+if response.status_code == 200:
+    team = response.json()
+    print(f"Login successful! Team ID: {team['id']}")
+    print(f"Budget: {team['budget']}, Spent: {team['spent']}")
+elif response.status_code == 401:
+    print(f"Authentication failed: {response.json()['detail']}")
+elif response.status_code == 403:
+    print(f"Access denied: {response.json()['detail']}")
+```
+
+**Success Response:**
+
+```python
+{
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Team Alpha",
+    "passcode": "secret123",
+    "budget": 500000000,
+    "spent": 0,
+    "plots_won": 0,
+    "is_banned": False
+}
+```

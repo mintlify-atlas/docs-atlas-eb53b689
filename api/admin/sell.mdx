@@ -1,0 +1,126 @@
+---
+title: 'Sell Current Plot'
+api: 'POST /api/admin/sell'
+description: 'Initiate the selling countdown for the current plot'
+---
+
+## Overview
+
+This endpoint initiates the selling process for the current plot. It changes the status to `SELLING` and schedules an automatic advancement to the next plot after 5 seconds. During this countdown, the plot is finalized and awarded to the highest bidder.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+No request body required.
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"selling"` on success, or `"error"` if auction is not running
+</ResponseField>
+
+<ResponseField name="detail" type="string">
+  Error message if auction is not in RUNNING state
+</ResponseField>
+
+## Prerequisites
+
+The auction must be in `RUNNING` status. If not, the endpoint returns an error.
+
+## State Changes
+
+- Auction state `status` → `SELLING`
+- After 5 seconds (automatic):
+  - Current plot status → `SOLD` or `UNSOLD`
+  - Winner team's `spent` and `plots_won` updated (if sold)
+  - For Round 4 rebids: Original seller receives payment
+  - Auction status → `RUNNING`
+  - Next unsold plot activated
+
+## WebSocket Events Emitted
+
+### Immediate
+
+<ResponseField name="auction_state_update" type="event">
+  Broadcast to `auction_room` with:
+  - `status`: `SELLING`
+  - `current_plot_number`: Current plot number
+  - `current_round`: Current round number
+  - `current_plot`: Complete plot object
+</ResponseField>
+
+### After Auto-Advance (5 seconds)
+
+<ResponseField name="plot_update" type="event">
+  Updates the sold/unsold plot status
+</ResponseField>
+
+<ResponseField name="team_update" type="event">
+  Updates winner team's budget and plots won
+</ResponseField>
+
+<ResponseField name="plot_sold_summary" type="event">
+  Emitted when plot is sold with:
+  - `plotNumber`: Plot number
+  - `teamId`: Winning team ID
+  - `price`: Final sale price
+</ResponseField>
+
+<ResponseField name="rebid_offer_sold" type="event">
+  Emitted if this was a Round 4 rebid with:
+  - Offer details
+  - `buyer_team_id`: New owner
+  - `buyer_name`: New owner name
+</ResponseField>
+
+<ResponseField name="auction_state_update" type="event">
+  Final state update with next active plot
+</ResponseField>
+
+## Background Process
+
+This endpoint triggers a background task that:
+1. Waits 5 seconds
+2. Finalizes the current plot sale
+3. Updates team budgets and ownership
+4. Auto-saves game state
+5. Advances to the next unsold plot
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/sell
+```
+
+## Example Response
+
+```json
+{
+  "status": "selling"
+}
+```
+
+## Error Response
+
+```json
+{
+  "status": "error",
+  "detail": "Auction must be running to sell."
+}
+```
+
+## Use Cases
+
+- Finalizing bidding for the current plot
+- Triggering automatic progression through plots
+- Managing plot sales with consistent timing
+
+## Notes
+
+- The 5-second countdown allows frontends to display a timer
+- If the auction is paused or reset during the countdown, auto-advance is cancelled
+- In Round 4 bid phase, follows the bid queue order
+- Automatically skips already-sold plots when advancing

@@ -1,0 +1,103 @@
+---
+title: "Get Active Rebid Offers"
+api: "GET /api/data/rebid-offers"
+description: "Retrieve all active rebid offers where teams are reselling their won plots"
+---
+
+This endpoint returns all active rebid offers, allowing teams to see which plots are available for purchase from other teams during rebid phases.
+
+## Response
+
+<ResponseField name="offers" type="array">
+  Array of active rebid offer objects
+  
+  <Expandable title="Rebid Offer Object">
+    <ResponseField name="id" type="string">
+      UUID of the rebid offer
+    </ResponseField>
+    
+    <ResponseField name="plot_number" type="integer">
+      Plot number being offered for resale
+    </ResponseField>
+    
+    <ResponseField name="offering_team_id" type="string">
+      UUID of the team offering to sell the plot
+    </ResponseField>
+    
+    <ResponseField name="asking_price" type="number">
+      Asking price for the plot (decimal)
+    </ResponseField>
+    
+    <ResponseField name="status" type="string">
+      Status of the offer. Value will always be `"active"` for this endpoint.
+      Possible values in the system:
+      - `active` - Available for purchase
+      - `sold` - Successfully sold to another team
+      - `cancelled` - Cancelled by offering team
+    </ResponseField>
+    
+    <ResponseField name="timestamp" type="string">
+      ISO 8601 formatted timestamp when the offer was created
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<RequestExample>
+```bash cURL
+curl -X GET "http://localhost:8000/api/data/rebid-offers"
+```
+
+```python Python
+import requests
+
+response = requests.get("http://localhost:8000/api/data/rebid-offers")
+offers = response.json()
+for offer in offers:
+    print(f"Plot {offer['plot_number']}: {offer['asking_price']}")
+```
+
+```javascript JavaScript
+fetch('http://localhost:8000/api/data/rebid-offers')
+  .then(response => response.json())
+  .then(offers => {
+    offers.forEach(offer => {
+      console.log(`Plot ${offer.plot_number}: $${offer.asking_price}`);
+    });
+  });
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 - Success
+[
+  {
+    "id": "a3bb189e-8bf9-3888-9912-ace4e6543002",
+    "plot_number": 105,
+    "offering_team_id": "550e8400-e29b-41d4-a716-446655440000",
+    "asking_price": 6000000.0,
+    "status": "active",
+    "timestamp": "2026-03-02T15:20:30.123456"
+  },
+  {
+    "id": "b4cc289f-9cga-4999-aa23-bdf5f7654003",
+    "plot_number": 112,
+    "offering_team_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+    "asking_price": 4500000.0,
+    "status": "active",
+    "timestamp": "2026-03-02T15:18:45.654321"
+  }
+]
+```
+
+```json 200 - No Active Offers
+[]
+```
+</ResponseExample>
+
+## Notes
+
+- Only returns offers with status `"active"`
+- Results are ordered by timestamp in descending order (newest first)
+- This endpoint is used during rebid phases where teams can resell won plots
+- Teams can create offers during designated rebid windows in the auction
+- For historical sold offers, see the `/api/data/rebid-offers-sold` endpoint

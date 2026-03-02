@@ -1,0 +1,105 @@
+---
+title: 'Reset Auction'
+api: 'POST /api/admin/reset'
+description: 'Perform a complete hard reset of the auction'
+---
+
+## Overview
+
+This endpoint performs a **HARD RESET** of the entire auction system, clearing all auction data back to the initial state. This is a destructive operation that cannot be undone.
+
+<Warning>
+  This is a destructive operation that deletes all bids, rebid offers, adjustment history, and resets all plots and teams. Use with extreme caution.
+</Warning>
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+No request body required.
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"reset_complete"` on success
+</ResponseField>
+
+## Data Deletion
+
+The following data is **permanently deleted**:
+
+1. **All Bids** - Complete bid history cleared
+2. **All Rebid Offers** - Round 4 rebid marketplace cleared
+3. **All Adjustment History** - Policy adjustment tracking cleared
+
+## State Reset
+
+### Auction State
+- `current_plot_number` → `1`
+- `status` → `NOT_STARTED`
+- `current_round` → `1`
+- `current_question` → `null`
+- `current_policy_deltas` → `null`
+- `round4_phase` → `null`
+- `round4_bid_queue` → `null`
+- `rebid_phase_active` → `false`
+
+### All Plots
+- `status` → `PENDING`
+- `current_bid` → `null`
+- `winner_team_id` → `null`
+- `round_adjustment` → `0`
+
+### All Teams
+- `spent` → `0`
+- `plots_won` → `0`
+- Names, passcodes, and budgets preserved
+- Ban status preserved
+
+## WebSocket Events Emitted
+
+<ResponseField name="auction_reset" type="event">
+  Broadcast to `auction_room` signaling complete reset. All clients should reload their state.
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/reset
+```
+
+## Example Response
+
+```json
+{
+  "status": "reset_complete"
+}
+```
+
+## Use Cases
+
+- Starting a fresh auction session
+- Clearing test data before production
+- Recovering from critical errors
+- Running multiple auction sessions with the same configuration
+
+## What is NOT Reset
+
+<Info>
+  The following data is preserved:
+  - Team configurations (names, passcodes, budgets)
+  - Plot configurations (types, areas, base prices)
+  - Policy cards
+  - Game snapshots (saved states)
+  - Theme configuration
+  - Team ban status
+</Info>
+
+## Best Practices
+
+1. **Save State First**: Consider using `/save-state` before resetting if you need to preserve the current game state
+2. **Announce to Participants**: Notify all teams before performing a reset
+3. **Verify Intent**: Implement confirmation in your admin UI
+4. **Double-Check Timing**: Ensure you're resetting at the right moment (e.g., between sessions)

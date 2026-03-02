@@ -1,0 +1,744 @@
+---
+title: "Database Models & Schema"
+description: "Complete reference for all database models in the AuctionFest Backend"
+---
+
+## Overview
+
+The AuctionFest Backend uses **SQLModel** (a combination of SQLAlchemy and Pydantic) to define database models. All models are async-compatible and use PostgreSQL-specific features like native Enums.
+
+**Location**: `models.py`
+
+## Core Models
+
+### Team
+
+Represents a participating team in the auction.
+
+**Table**: `team`
+
+**Class Definition**: `models.py:37-41`
+
+<ParamField path="id" type="uuid.UUID" required>
+  Primary key. Auto-generated UUID.
+  
+  **Default**: `uuid.uuid4()`
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  Team name. Must be unique.
+  
+  **Indexed**: Yes (unique index)
+</ParamField>
+
+<ParamField path="passcode" type="string" required>
+  Simple authentication passcode for team login.
+</ParamField>
+
+<ParamField path="budget" type="Decimal" default="500000000">
+  Total budget in rupees. Default is ₹50 Crores (50,00,00,000).
+  
+  **Precision**: 2 decimal places
+  
+  **Type**: `Decimal` for financial accuracy
+</ParamField>
+
+<ParamField path="spent" type="Decimal" default="0">
+  Total amount spent on plots so far.
+  
+  **Precision**: 2 decimal places
+  
+  **Calculation**: Sum of all winning bids (updated on plot sale)
+</ParamField>
+
+<ParamField path="plots_won" type="integer" default="0">
+  Number of plots currently owned by this team.
+  
+  **Updates**:
+  - Incremented when team wins a plot
+  - Decremented when team sells a plot in Round 4
+</ParamField>
+
+<ParamField path="is_banned" type="boolean" default="false">
+  Whether the team is banned from the auction.
+  
+  **Effects**:
+  - Cannot login
+  - Cannot place bids
+  - Active sessions are force-disconnected
+</ParamField>
+
+**Relationships**:
+- `bids: List[Bid]` - All bids placed by this team
+- `won_plots: List[Plot]` - All plots currently owned by this team
+
+**Usage Example**:
+```python
+from models import Team
+
+team = Team(
+    name="Team Alpha",
+    passcode="secret123",
+    budget=Decimal("500000000"),
+)
+```
+
+---
+
+### Plot
+
+Represents a plot of land available for auction.
+
+**Table**: `plot`
+
+**Class Definition**: `models.py:57-62`
+
+<ParamField path="id" type="integer" required>
+  Primary key. Auto-incremented.
+</ParamField>
+
+<ParamField path="number" type="integer" required>
+  Plot number (display identifier). Must be unique.
+  
+  **Indexed**: Yes (unique index)
+  
+  **Range**: Typically 1-N (e.g., 1-50)
+</ParamField>
+
+<ParamField path="plot_type" type="string" default="RESIDENTIAL">
+  Type of plot.
+  
+  **Common values**: `"RESIDENTIAL"`, `"COMMERCIAL"`, `"INDUSTRIAL"`
+</ParamField>
+
+<ParamField path="total_area" type="integer" default="0">
+  Total area of the plot (includes unusable space).
+  
+  **Unit**: Square feet or square meters (as configured)
+</ParamField>
+
+<ParamField path="actual_area" type="integer" default="0">
+  Usable area of the plot.
+  
+  **Unit**: Same as `total_area`
+  
+  **Used in pricing**: `base_price × actual_area = total_plot_price`
+</ParamField>
+
+<ParamField path="base_price" type="integer" default="1500">
+  Price per unit area.
+  
+  **Unit**: Rupees per square foot/meter
+</ParamField>
+
+<ParamField path="total_plot_price" type="integer" default="0">
+  Base price for the entire plot.
+  
+  **Calculation**: `base_price × actual_area`
+  
+  **Note**: This is the starting price before any adjustments.
+</ParamField>
+
+<ParamField path="status" type="PlotStatus" default="PENDING">
+  Current auction status of the plot.
+  
+  **Enum values**: `PENDING`, `ACTIVE`, `SOLD`, `UNSOLD`
+</ParamField>
+
+<ParamField path="current_bid" type="Decimal | null" default="null">
+  Highest bid placed on this plot.
+  
+  **Precision**: 2 decimal places
+  
+  **Null when**: No bids have been placed yet
+</ParamField>
+
+<ParamField path="round_adjustment" type="Decimal" default="0">
+  Cumulative price adjustment from policy cards.
+  
+  **Precision**: 2 decimal places
+  
+  **Usage**: Added to base price when calculating minimum bid
+  
+  **Example**: If policy reduces price by 15%, this would be negative
+</ParamField>
+
+<ParamField path="purchase_price" type="Decimal | null" default="null">
+  **Round 4 only**: Stores the original purchase price before listing for resale.
+  
+  **Purpose**: If plot goes unsold in Round 4 bid phase, revert `current_bid` back to this value.
+</ParamField>
+
+<ParamField path="winner_team_id" type="uuid.UUID | null" default="null">
+  Foreign key to the team that currently owns this plot.
+  
+  **Foreign Key**: `team.id`
+  
+  **Null when**: Plot is unsold or hasn't been auctioned yet
+</ParamField>
+
+**Relationships**:
+- `winner_team: Team | None` - The team that owns this plot
+- `bids: List[Bid]` - All bids placed on this plot
+
+**Derived Fields** (calculated, not stored):
+- **Effective Price**: `total_plot_price + round_adjustment`
+- **Remaining Budget Check**: `current_bid OR effective_price`
+
+---
+
+### Bid
+
+Records a bid placed by a team on a plot.
+
+**Table**: `bid`
+
+**Class Definition**: `models.py:70-76`
+
+<ParamField path="id" type="uuid.UUID" required>
+  Primary key. Auto-generated UUID.
+</ParamField>
+
+<ParamField path="amount" type="Decimal" required>
+  Bid amount in rupees.
+  
+  **Precision**: 2 decimal places
+</ParamField>
+
+<ParamField path="team_id" type="uuid.UUID" required>
+  Foreign key to the team that placed this bid.
+  
+  **Foreign Key**: `team.id`
+</ParamField>
+
+<ParamField path="plot_id" type="integer" required>
+  Foreign key to the plot this bid is for.
+  
+  **Foreign Key**: `plot.id` (NOT `plot.number`)
+</ParamField>
+
+<ParamField path="timestamp" type="datetime" default="utcnow()">
+  When this bid was placed.
+  
+  **Default**: `datetime.utcnow()`
+  
+  **Used for**: Bid history feed, sorting recent bids
+</ParamField>
+
+**Relationships**:
+- `team: Team` - The team that placed this bid
+- `plot: Plot` - The plot this bid was placed on
+
+**Note**: Bid records are historical. They are NOT updated when outbid. Each new bid creates a new record.
+
+**Cleanup**: In Round 4 bid phase, old bids are deleted when a plot is relisted (`routers/admin.py:1165-1171`)
+
+---
+
+### AuctionState
+
+Singleton model storing the current global state of the auction.
+
+**Table**: `auctionstate`
+
+**Class Definition**: `models.py:85-103`
+
+**Singleton Pattern**: Always uses `id=1`. Only one row exists.
+
+<ParamField path="id" type="integer" default="1">
+  Primary key. Always 1 (singleton).
+</ParamField>
+
+<ParamField path="current_plot_number" type="integer" default="1">
+  Number of the plot currently being auctioned.
+  
+  **Note**: This is `plot.number`, not `plot.id`
+</ParamField>
+
+<ParamField path="status" type="AuctionStatus" default="NOT_STARTED">
+  Current auction status.
+  
+  **Enum values**: `NOT_STARTED`, `RUNNING`, `SELLING`, `PAUSED`, `COMPLETED`, `WAITING_FOR_NEXT`
+</ParamField>
+
+<ParamField path="current_round" type="integer" default="1">
+  Current round number (1-6).
+  
+  **Set by**: `POST /api/admin/set-round`
+</ParamField>
+
+<ParamField path="current_question" type="string | null" default="null">
+  Text of the currently active policy card.
+  
+  **Set by**: `POST /api/admin/push-question`
+  
+  **Cleared**: When a new question is pushed
+</ParamField>
+
+<ParamField path="rebid_phase_active" type="boolean" default="false">
+  Whether the Round 4 rebid marketplace is open.
+  
+  **True during**: Round 4 sell phase
+  
+  **False during**: Round 4 bid phase and all other rounds
+</ParamField>
+
+<ParamField path="round4_phase" type="string | null" default="null">
+  Current phase of Round 4.
+  
+  **Values**:
+  - `"sell"` - Teams can list plots for sale
+  - `"bid"` - Listed plots are being auctioned
+  - `null` - Not in Round 4
+</ParamField>
+
+<ParamField path="round4_bid_queue" type="string | null" default="null">
+  JSON array of plot numbers to auction in Round 4 bid phase.
+  
+  **Format**: `"[5, 12, 23]"` (JSON string)
+  
+  **Structure**: `[...rebid_queue, ...unsold_queue]` (rebid plots first, then unsold)
+  
+  **Set by**: `POST /api/admin/start-round4-bidding`
+</ParamField>
+
+<ParamField path="current_policy_deltas" type="string | null" default="null">
+  JSON object of cumulative policy adjustments for the current question.
+  
+  **Format**: `"{\"1\": -50000, \"2\": 75000}"` (JSON string)
+  
+  **Structure**: `{plot_number: delta, ...}`
+  
+  **Purpose**: Track which plots were affected by the current policy, for display purposes
+  
+  **Cleared**: When a new policy question is pushed
+</ParamField>
+
+<ParamField path="theme_config" type="string | null" default="null">
+  JSON object of CSS variables for global theme.
+  
+  **Format**: `"{\"--primary-color\": \"#ff0000\"}"` (JSON string)
+  
+  **Set by**: `POST /api/admin/theme`
+</ParamField>
+
+<ParamField path="admin_forced_theme" type="boolean" default="false">
+  Whether the admin has forced a theme override.
+  
+  **True**: Clients must use `theme_config`
+  
+  **False**: Clients can use their local theme preferences
+</ParamField>
+
+<ParamField path="last_updated" type="datetime" default="utcnow()">
+  Timestamp of last modification.
+  
+  **Auto-updated**: On every commit
+</ParamField>
+
+**Helper Function**: `get_auction_state()` (`routers/admin.py:48-60`) retrieves or creates the singleton.
+
+---
+
+### RebidOffer
+
+Represents a plot listing in the Round 4 marketplace.
+
+**Table**: `rebidoffer`
+
+**Class Definition**: `models.py:123-124`
+
+<ParamField path="id" type="uuid.UUID" required>
+  Primary key. Auto-generated UUID.
+</ParamField>
+
+<ParamField path="plot_number" type="integer" required>
+  Number of the plot being offered for sale.
+  
+  **Indexed**: Yes
+  
+  **Note**: Not a foreign key (uses plot number, not ID)
+</ParamField>
+
+<ParamField path="offering_team_id" type="uuid.UUID" required>
+  Foreign key to the team selling this plot.
+  
+  **Foreign Key**: `team.id`
+</ParamField>
+
+<ParamField path="asking_price" type="Decimal" required>
+  Price the seller is asking for the plot.
+  
+  **Precision**: 2 decimal places
+  
+  **Constraints**:
+  - Minimum: Current plot value (including adjustments)
+  - Maximum: Current plot value × 1.10 (+10%)
+</ParamField>
+
+<ParamField path="status" type="RebidOfferStatus" default="ACTIVE">
+  Current status of the offer.
+  
+  **Enum values**:
+  - `ACTIVE` - Listed and available for purchase
+  - `SOLD` - Purchased by another team
+  - `CANCELLED` - Seller cancelled or moved to bid phase
+</ParamField>
+
+<ParamField path="timestamp" type="datetime" default="utcnow()">
+  When this offer was created.
+</ParamField>
+
+**Lifecycle**:
+1. Team lists plot → `status=ACTIVE`
+2. Another team buys → `status=SOLD`
+3. Seller cancels → `status=CANCELLED`
+4. Round 4 bid phase starts → All `ACTIVE` → `CANCELLED`
+
+---
+
+### AdjustmentHistory
+
+Audit log of policy card adjustments applied to plots.
+
+**Table**: `adjustmenthistory`
+
+**Class Definition**: `models.py:106-112`
+
+<ParamField path="id" type="uuid.UUID" required>
+  Primary key. Auto-generated UUID.
+</ParamField>
+
+<ParamField path="transaction_id" type="string" required>
+  UUID grouping all adjustments from a single policy application.
+  
+  **Indexed**: Yes
+  
+  **Purpose**: Allows undoing all adjustments from one policy at once
+</ParamField>
+
+<ParamField path="plot_number" type="integer" required>
+  Number of the plot that was adjusted.
+  
+  **Indexed**: Yes
+</ParamField>
+
+<ParamField path="old_round_adjustment" type="Decimal" required>
+  Value of `plot.round_adjustment` before this adjustment.
+  
+  **Precision**: 2 decimal places
+</ParamField>
+
+<ParamField path="new_round_adjustment" type="Decimal" required>
+  Value of `plot.round_adjustment` after this adjustment.
+  
+  **Precision**: 2 decimal places
+</ParamField>
+
+<ParamField path="timestamp" type="datetime" default="utcnow()">
+  When this adjustment was made.
+</ParamField>
+
+**Usage**:
+- **Undo**: Find latest `transaction_id`, revert all plots to `old_round_adjustment`, delete records
+- **Audit**: Track all policy changes throughout the game
+
+---
+
+### PolicyCard
+
+Stores predefined policy questions for rounds 2, 3, 5, and 6.
+
+**Table**: `policycard`
+
+**Class Definition**: `models.py:127-133`
+
+<ParamField path="id" type="integer" required>
+  Primary key. Auto-incremented.
+</ParamField>
+
+<ParamField path="round_id" type="integer" required>
+  Which round this policy belongs to (2, 3, 5, or 6).
+  
+  **Indexed**: Yes
+</ParamField>
+
+<ParamField path="question_id" type="integer" required>
+  Question number within the round (e.g., P1, P2, P3).
+  
+  **Purpose**: Used for labeling auto-saves ("Round 2 - Adjustment Applied (P1)")
+</ParamField>
+
+<ParamField path="policy_description" type="string" required>
+  Full text of the policy question.
+  
+  **Example**: "A new metro line is announced near plots 10-20. Increase their prices by 20%."
+</ParamField>
+
+**Endpoints**:
+- `GET /api/admin/questions/{round_id}` - Fetch all policies for a round
+- `POST /api/admin/push-question` - Activate a policy (sets `AuctionState.current_question`)
+
+---
+
+### GameSnapshot
+
+Stores complete game state for save/restore functionality.
+
+**Table**: `gamesnapshot`
+
+**Class Definition**: `models.py:136-142`
+
+<ParamField path="id" type="integer" required>
+  Primary key. Auto-incremented.
+</ParamField>
+
+<ParamField path="label" type="string" default="">
+  Human-readable description of this snapshot.
+  
+  **Examples**:
+  - `"Round 2 - Plot 15 Sold"`
+  - `"Round 3 - Adjustment Applied (P2)"`
+  - `"Manual Save - Before Round 4"`
+</ParamField>
+
+<ParamField path="snapshot_data" type="string" default="{}">
+  JSON blob containing full game state.
+  
+  **Structure**: See [Snapshot Contents](/concepts/auction-flow#snapshot-contents)
+  
+  **Includes**:
+  - AuctionState
+  - All Teams
+  - All Plots
+  - All Bids
+  - All RebidOffers
+</ParamField>
+
+<ParamField path="created_at" type="datetime" default="utcnow()">
+  When this snapshot was created.
+</ParamField>
+
+**Endpoints**:
+- `POST /api/admin/save-state` - Create a snapshot
+- `GET /api/admin/saved-states` - List all snapshots
+- `POST /api/admin/restore-state/{snapshot_id}` - Restore from snapshot
+
+---
+
+## Enums
+
+### PlotStatus
+
+**Definition**: `models.py:10-14`
+
+```python
+class PlotStatus(str, Enum):
+    PENDING = "pending"
+    ACTIVE = "active"
+    SOLD = "sold"
+    UNSOLD = "unsold"
+```
+
+### AuctionStatus
+
+**Definition**: `models.py:17-23`
+
+```python
+class AuctionStatus(str, Enum):
+    NOT_STARTED = "not_started"
+    RUNNING = "running"
+    SELLING = "selling"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    WAITING_FOR_NEXT = "waiting_for_next"
+```
+
+### RebidOfferStatus
+
+**Definition**: `models.py:79-82`
+
+```python
+class RebidOfferStatus(str, Enum):
+    ACTIVE = "active"
+    SOLD = "sold"
+    CANCELLED = "cancelled"
+```
+
+---
+
+## Relationships
+
+### Team → Bids (One-to-Many)
+```python
+team.bids  # All bids placed by this team
+bid.team   # The team that placed this bid
+```
+
+### Team → Plots (One-to-Many)
+```python
+team.won_plots  # All plots currently owned by this team
+plot.winner_team  # The team that owns this plot
+```
+
+### Plot → Bids (One-to-Many)
+```python
+plot.bids  # All bids placed on this plot
+bid.plot   # The plot this bid was placed on
+```
+
+---
+
+## Database Initialization
+
+**Function**: `init_db()` (`database.py:50-53`)
+
+```python
+async def init_db():
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+        await _ensure_enum_values(conn)
+```
+
+### Enum Value Handling
+
+**Function**: `_ensure_enum_values()` (`database.py:56-72`)
+
+PostgreSQL requires enum values to be added explicitly. This function ensures all enum values exist without raising errors if they already exist:
+
+```python
+enums_to_check = [
+    ("plotstatus", ["pending", "active", "sold", "unsold"]),
+    ("auctionstatus", ["not_started", "running", "selling", "paused", "completed", "waiting_for_next"]),
+]
+
+for enum_name, values in enums_to_check:
+    for value in values:
+        try:
+            await conn.execute(text(f"ALTER TYPE {enum_name} ADD VALUE '{value}'"))
+        except Exception:
+            pass  # Value already exists
+```
+
+---
+
+## Common Query Patterns
+
+### Get Auction State (Singleton)
+```python
+stmt = select(AuctionState).where(AuctionState.id == 1)
+state = (await session.exec(stmt)).first()
+```
+
+### Get Plot by Number
+```python
+stmt = select(Plot).where(Plot.number == plot_number)
+plot = (await session.exec(stmt)).first()
+```
+
+### Get Team by ID
+```python
+stmt = select(Team).where(Team.id == team_id)
+team = (await session.exec(stmt)).first()
+```
+
+### Get Recent Bids with Team and Plot Info
+```python
+stmt = (
+    select(Bid, Team.name.label("team_name"), Plot.number.label("plot_number"))
+    .join(Team, Bid.team_id == Team.id)
+    .join(Plot, Bid.plot_id == Plot.id)
+    .order_by(Bid.timestamp.desc())
+    .limit(50)
+)
+result = await session.exec(stmt)
+```
+
+### Get Active Rebid Offers
+```python
+stmt = select(RebidOffer).where(RebidOffer.status == RebidOfferStatus.ACTIVE)
+offers = (await session.exec(stmt)).all()
+```
+
+### Get All Unsold Plots
+```python
+from sqlmodel import or_
+
+stmt = select(Plot).where(
+    or_(
+        Plot.winner_team_id == None,
+        Plot.status == PlotStatus.UNSOLD,
+        Plot.status == PlotStatus.PENDING
+    )
+)
+unsold_plots = (await session.exec(stmt)).all()
+```
+
+---
+
+## Data Types
+
+### Decimal for Currency
+All monetary values use `Decimal` type to avoid floating-point precision errors:
+
+```python
+from decimal import Decimal
+
+budget = Decimal("500000000")  # ₹50 Crores
+bid_amount = Decimal("1250000")  # ₹12.5 Lakhs
+```
+
+**SQLModel Configuration**: `decimal_places=2`
+
+### UUID for Primary Keys
+Most tables use UUID primary keys for global uniqueness:
+
+```python
+import uuid
+
+team_id = uuid.uuid4()  # Auto-generated
+```
+
+**Serialization**: Convert to `str` for JSON/Socket.IO: `str(team.id)`
+
+### DateTime for Timestamps
+All timestamps use `datetime.utcnow()` for consistency:
+
+```python
+from datetime import datetime
+
+timestamp = datetime.utcnow()
+```
+
+**Serialization**: Convert to ISO format: `timestamp.isoformat()`
+
+---
+
+## Indexes
+
+Key indexes for query performance:
+
+- `team.name` (unique)
+- `plot.number` (unique)
+- `rebidoffer.plot_number`
+- `adjustmenthistory.transaction_id`
+- `adjustmenthistory.plot_number`
+- `policycard.round_id`
+
+---
+
+## Migration Notes
+
+When adding new enum values:
+
+1. Add to enum class in `models.py`
+2. Add to `_ensure_enum_values()` in `database.py`
+3. Restart server (enum values auto-added)
+
+When adding new fields:
+
+1. Add to model class with `Field()` and default value
+2. SQLModel will generate migration (or use Alembic)
+3. Existing rows will use default value
+
+**Important**: Always provide defaults for new fields to avoid null constraint errors on existing data.

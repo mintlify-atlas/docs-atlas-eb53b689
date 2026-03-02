@@ -1,0 +1,359 @@
+---
+title: Placing bids
+description: Submit bids on active plots through WebSocket and understand bid validation rules
+---
+
+## Overview
+
+Bidding is done through the WebSocket `place_bid` event. All bids are validated server-side and broadcast to all connected clients in real-time.
+
+## Bidding requirements
+
+Before you can bid, you must:
+
+1. ✅ [Authenticate](/guides/authentication) via REST API to get your team ID
+2. ✅ [Connect to WebSocket](/guides/websocket-connection) and join the auction room
+3. ✅ Wait for the auction to be in `RUNNING` or `SELLING` status
+4. ✅ Ensure the plot is in `ACTIVE` status
+
+## Placing a bid
+
+### WebSocket event
+
+Emit the `place_bid` event with the following data:
+
+```javascript
+socket.emit("place_bid", {
+  team_id: "550e8400-e29b-41d4-a716-446655440000",
+  plot_number: 1,
+  amount: 5000000
+});
+```
+
+<ParamField path="team_id" type="string" required>
+  Your team's UUID from the authentication response
+</ParamField>
+
+<ParamField path="plot_number" type="integer" required>
+  The plot number you want to bid on (must match current active plot)
+</ParamField>
+
+<ParamField path="amount" type="number" required>
+  Bid amount in rupees (must meet minimum increment)
+</ParamField>
+
+## Bid validation
+
+The server performs extensive validation on every bid (from `socket_manager.py:297-434`):
+
+### 1. Auction status check
+
+<Warning>
+  Bids are only accepted when auction status is `RUNNING` or `SELLING`.
+</Warning>
+
+If the auction is paused or not started:
+
+```json
+{
+  "message": "Auction is not running"
+}
+```
+
+### 2. Plot number validation
+
+The bid must be for the current active plot. This prevents race conditions where you bid on an old plot after it advances:
+
+```javascript
+// Server checks:
+if (bid_plot_number !== state.current_plot_number) {
+  return {"message": "Plot has changed. Please bid on the current plot."};
+}
+```
+
+### 3. Plot status check
+
+The plot must be `ACTIVE`:
+
+```json
+{
+  "message": "Plot is not active"
+}
+```
+
+### 4. Team ban check
+
+Banned teams cannot bid:
+
+```json
+{
+  "message": "Your team has been banned and cannot place bids."
+}
+```
+
+### 5. Minimum bid validation
+
+From `socket_manager.py:385-398`, the minimum bid is calculated as:
+
+**First bid on plot:**
+```python
+min_required = plot.total_plot_price + plot.round_adjustment
+```
+
+**Subsequent bids:**
+```python
+min_required = current_highest_bid + 100000  # ₹1 lakh increment
+```
+
+If your bid is too low:
+
+```json
+{
+  "message": "Minimum bid is ₹5,100,000"
+}
+```
+
+### 6. Self-outbid check
+
+You cannot outbid yourself if you already hold the highest bid:
+
+```json
+{
+  "message": "You already hold the highest bid!"
+}
+```
+
+### 7. Budget validation
+
+Your bid cannot exceed your remaining budget:
+
+```python
+remaining_budget = team.budget - team.spent
+if amount > remaining_budget:
+    return {"message": "Insufficient budget"}
+```
+
+### 8. Round 4 seller restriction
+
+In Round 4 bid phase, you cannot bid on plots you're selling:
+
+```json
+{
+  "message": "You cannot bid on a plot you are selling!"
+}
+```
+
+## Successful bid response
+
+When your bid is accepted, all clients receive multiple WebSocket events:
+
+### 1. new_bid event
+
+Broadcast to all clients:
+
+```json
+{
+  "amount": 5000000,
+  "team_id": "550e8400-e29b-41d4-a716-446655440000",
+  "team_name": "Team Alpha",
+  "plot_number": 1,
+  "timestamp": "2026-03-02T10:30:00"
+}
+```
+
+### 2. plot_update event
+
+Updated plot information:
+
+```json
+{
+  "plot": {
+    "number": 1,
+    "status": "active",
+    "current_bid": 5000000,
+    "winner_team_id": "550e8400-e29b-41d4-a716-446655440000"
+  },
+  "winner_team": "Team Alpha"
+}
+```
+
+### 3. auction_state_update (if selling)
+
+If a bid is placed during the SELLING countdown (5 seconds before plot closes), the auction returns to RUNNING status, canceling the auto-advance:
+
+```json
+{
+  "status": "running",
+  "current_plot_number": 1,
+  "current_round": 1
+}
+```
+
+## Complete bidding example
+
+### JavaScript
+
+```javascript
+import io from "socket.io-client";
+
+class AuctionBidder {
+  constructor(baseUrl, teamId) {
+    this.socket = io(baseUrl);
+    this.teamId = teamId;
+    this.currentPlot = null;
+    this.auctionStatus = null;
+    this.setupListeners();
+  }
+
+  setupListeners() {
+    this.socket.on("connect", () => {
+      console.log("Connected to auction");
+      this.socket.emit("join_auction", { team_id: this.teamId });
+    });
+
+    // Track auction state
+    this.socket.on("auction_state_update", (state) => {
+      this.auctionStatus = state.status;
+      this.currentPlot = state.current_plot;
+      console.log(`Status: ${state.status}, Plot: ${state.current_plot_number}`);
+    });
+
+    // Bid notifications
+    this.socket.on("new_bid", (bid) => {
+      console.log(
+        `New bid: ${bid.team_name} - ₹${bid.amount.toLocaleString()} on plot ${bid.plot_number}`
+      );
+    });
+
+    // Error handling
+    this.socket.on("bid_error", (error) => {
+      console.error("Bid rejected:", error.message);
+      alert(`Bid failed: ${error.message}`);
+    });
+  }
+
+  canBid() {
+    return (
+      this.auctionStatus === "running" || this.auctionStatus === "selling"
+    ) && this.currentPlot?.status === "active";
+  }
+
+  placeBid(amount) {
+    if (!this.canBid()) {
+      console.error("Cannot bid: Auction not ready");
+      return;
+    }
+
+    console.log(`Placing bid: ₹${amount.toLocaleString()} on plot ${this.currentPlot.number}`);
+
+    this.socket.emit("place_bid", {
+      team_id: this.teamId,
+      plot_number: this.currentPlot.number,
+      amount: amount,
+    });
+  }
+}
+
+// Usage
+const bidder = new AuctionBidder("http://localhost:8000", "<your-team-id>");
+
+// Wait for auction to start, then bid
+setTimeout(() => {
+  bidder.placeBid(5000000); // ₹50 lakhs
+}, 2000);
+```
+
+### Python
+
+```python
+import socketio
+import asyncio
+
+class AuctionBidder:
+    def __init__(self, base_url: str, team_id: str):
+        self.sio = socketio.AsyncClient()
+        self.team_id = team_id
+        self.current_plot = None
+        self.auction_status = None
+        self.setup_listeners()
+
+    def setup_listeners(self):
+        @self.sio.event
+        async def connect():
+            print("Connected to auction")
+            await self.sio.emit("join_auction", {"team_id": self.team_id})
+
+        @self.sio.on("auction_state_update")
+        async def on_state_update(data):
+            self.auction_status = data["status"]
+            self.current_plot = data.get("current_plot")
+            print(f"Status: {data['status']}, Plot: {data['current_plot_number']}")
+
+        @self.sio.on("new_bid")
+        async def on_new_bid(bid):
+            print(f"New bid: {bid['team_name']} - ₹{bid['amount']:,} on plot {bid['plot_number']}")
+
+        @self.sio.on("bid_error")
+        async def on_bid_error(error):
+            print(f"Bid rejected: {error['message']}")
+
+    def can_bid(self) -> bool:
+        return (
+            self.auction_status in ["running", "selling"]
+            and self.current_plot
+            and self.current_plot.get("status") == "active"
+        )
+
+    async def place_bid(self, amount: float):
+        if not self.can_bid():
+            print("Cannot bid: Auction not ready")
+            return
+
+        print(f"Placing bid: ₹{amount:,} on plot {self.current_plot['number']}")
+
+        await self.sio.emit("place_bid", {
+            "team_id": self.team_id,
+            "plot_number": self.current_plot["number"],
+            "amount": amount,
+        })
+
+    async def connect(self, url: str):
+        await self.sio.connect(url)
+        await self.sio.wait()
+
+# Usage
+async def main():
+    bidder = AuctionBidder("http://localhost:8000", "<your-team-id>")
+    await bidder.connect("http://localhost:8000")
+    
+    # Wait for auction to start, then bid
+    await asyncio.sleep(2)
+    await bidder.place_bid(5000000)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+## Best practices
+
+<Tip>
+  **Track the current plot**: Always listen to `auction_state_update` events to know which plot is active before bidding.
+</Tip>
+
+<Tip>
+  **Handle errors gracefully**: Listen to `bid_error` events and show clear feedback to users.
+</Tip>
+
+<Tip>
+  **Calculate minimums**: Show users the minimum valid bid by adding ₹1 lakh to the current highest bid.
+</Tip>
+
+<Warning>
+  **Budget management**: Track your remaining budget locally to prevent invalid bids. Budget = initial budget - total spent.
+</Warning>
+
+## Next steps
+
+- [Admin controls](/guides/admin-controls) - Learn how admins manage the auction
+- [Rebid system](/guides/rebid-system) - Understand Round 4 resale mechanics
+- [WebSocket events](/api/websocket/client-events) - Complete event reference

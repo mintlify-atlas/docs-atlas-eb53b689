@@ -1,0 +1,333 @@
+---
+title: 'Environment Variables'
+description: 'Configure AuctionFest Backend with environment variables for database, security, and CORS'
+---
+
+## Overview
+
+The AuctionFest Backend uses environment variables for configuration. These can be set via a `.env` file, Docker environment flags, or cloud platform configuration panels.
+
+## Required Variables
+
+### DATABASE_URL
+
+PostgreSQL connection string using the **asyncpg** driver.
+
+**Format:**
+
+```bash
+DATABASE_URL=postgresql+asyncpg://username:password@hostname:port/database
+```
+
+**Examples:**
+
+```bash
+# Local development
+DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/auctionfest
+
+# Cloud database (Railway, Render, etc.)
+DATABASE_URL=postgresql+asyncpg://user:pass@postgres.railway.internal:5432/railway
+
+# With SSL (cloud providers)
+DATABASE_URL=postgresql+asyncpg://user:pass@db.example.com:5432/auctionfest?ssl=true
+```
+
+<Note>
+The application automatically converts `postgres://` and `postgresql://` schemes to `postgresql+asyncpg://` for compatibility with cloud providers like Railway and Render.
+</Note>
+
+**Automatic URL Conversion:**
+
+From `database.py`:
+
+```python
+# Handle schemes provided by cloud hosts like Railway/Render
+# asyncpg REQUIRES postgresql+asyncpg://
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+asyncpg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
+```
+
+**Default Value:**
+
+If `DATABASE_URL` is not set, the application defaults to:
+
+```bash
+postgresql+asyncpg://postgres:1475@localhost:5432/auctionfest
+```
+
+<Warning>
+Always set `DATABASE_URL` in production. Never rely on the default value.
+</Warning>
+
+### SECRET_KEY
+
+Secret key for session management and security features.
+
+**Format:**
+
+```bash
+SECRET_KEY=your-random-secret-key-here
+```
+
+**Recommended Generation:**
+
+```bash
+# Using Python
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+
+# Using OpenSSL
+openssl rand -base64 32
+```
+
+**Example:**
+
+```bash
+SECRET_KEY=8f3h9d2k1m4n7p0q5r8s1t4u7v0w3x6y9z2a5b8c1d4e7f0
+```
+
+<Warning>
+Keep `SECRET_KEY` private and never commit it to version control. Rotate regularly in production.
+</Warning>
+
+## Optional Variables
+
+### ALLOWED_ORIGINS
+
+CORS (Cross-Origin Resource Sharing) configuration for allowed frontend origins.
+
+**Format:**
+
+```bash
+ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://yourdomain.com
+```
+
+**Examples:**
+
+```bash
+# Development (multiple local ports)
+ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+
+# Production (specific domain)
+ALLOWED_ORIGINS=https://auctionfest.yourdomain.com
+
+# Wildcard (NOT recommended for production)
+ALLOWED_ORIGINS=*
+```
+
+**Current Behavior:**
+
+By default in `main.py`, the server allows all origins:
+
+```python
+server.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allow ALL origins
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+```
+
+<Note>
+For production, modify `main.py` to read from `ALLOWED_ORIGINS` environment variable and restrict to specific domains.
+</Note>
+
+### ADMIN_PASSWORD
+
+Password for admin access control and administrative operations.
+
+**Format:**
+
+```bash
+ADMIN_PASSWORD=secure-admin-password-here
+```
+
+**Example:**
+
+```bash
+ADMIN_PASSWORD=AuFest2026!SecureAdmin
+```
+
+<Warning>
+Use a strong password with mixed case, numbers, and special characters. Store securely in production environment.
+</Warning>
+
+### PORT
+
+The port on which the uvicorn server listens (used in `start.sh`).
+
+**Format:**
+
+```bash
+PORT=8000
+```
+
+**Default:** `8000`
+
+**Example for cloud platforms:**
+
+```bash
+# Railway, Render auto-set this
+PORT=3000
+```
+
+<Note>
+Most cloud platforms automatically set the `PORT` variable. The `start.sh` script uses `${PORT:-8000}` to default to 8000 if not set.
+</Note>
+
+## SSL/Cloud Database Configuration
+
+### SSL Context Handling
+
+For cloud databases requiring SSL (like AWS RDS, Railway, Render), the application automatically detects and configures SSL:
+
+From `database.py`:
+
+```python
+connect_args = {}
+# Most cloud DBs need SSL. Enable if indicators are present in URL.
+if any(x in DATABASE_URL.lower() for x in ["ssl", "sslmode", "ssh"]):
+    import ssl
+    
+    # Create context that doesn't verify certificate
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    connect_args["ssl"] = ctx
+    print("SSL Context configured (verification disabled).")
+    
+    # Strip query parameters to prevent driver override
+    if "?" in DATABASE_URL:
+        DATABASE_URL = DATABASE_URL.split("?")[0]
+```
+
+**SSL Trigger Keywords:**
+- `ssl`
+- `sslmode`
+- `ssh`
+
+If any of these appear in `DATABASE_URL`, SSL is enabled with verification disabled (suitable for self-signed certificates).
+
+### Cloud Provider Examples
+
+#### Railway
+
+```bash
+DATABASE_URL=postgresql+asyncpg://postgres:password@containers.railway.app:5432/railway?sslmode=require
+```
+
+#### Render
+
+```bash
+DATABASE_URL=postgresql+asyncpg://user:pass@dpg-xxxxx.oregon-postgres.render.com:5432/dbname?ssl=true
+```
+
+#### AWS RDS
+
+```bash
+DATABASE_URL=postgresql+asyncpg://admin:pass@mydb.xxxxx.us-east-1.rds.amazonaws.com:5432/auctionfest?sslmode=require
+```
+
+<Note>
+The SSL context disables certificate verification (`CERT_NONE`) to support self-signed certificates common in cloud databases.
+</Note>
+
+## Connection Pooling Configuration
+
+The database engine uses connection pooling for optimal performance:
+
+```python
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    future=True,
+    pool_size=50,        # Max connections in pool
+    max_overflow=20,     # Additional connections beyond pool_size
+    connect_args=connect_args,
+)
+```
+
+**Pool Configuration:**
+- **pool_size:** 50 connections
+- **max_overflow:** 20 additional connections
+- **Total max connections:** 70 concurrent connections
+
+<Warning>
+Ensure your PostgreSQL server's `max_connections` setting is higher than 70. Default is usually 100, which is sufficient.
+</Warning>
+
+## Environment File Examples
+
+### Development (.env)
+
+```bash
+# Development Environment
+DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/auctionfest
+SECRET_KEY=dev-secret-key-not-for-production
+ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+ADMIN_PASSWORD=admin123
+```
+
+### Production (.env.prod)
+
+```bash
+# Production Environment
+DATABASE_URL=postgresql+asyncpg://produser:strongpass@db.example.com:5432/auctionfest?sslmode=require
+SECRET_KEY=8f3h9d2k1m4n7p0q5r8s1t4u7v0w3x6y9z2a5b8c1d4e7f0
+ALLOWED_ORIGINS=https://auctionfest.yourdomain.com
+ADMIN_PASSWORD=Str0ng!ProductionP@ssw0rd
+PORT=8000
+```
+
+### Docker Compose (.env)
+
+```bash
+# Docker Compose Environment
+DATABASE_URL=postgresql+asyncpg://postgres:password@db:5432/auctionfest
+SECRET_KEY=docker-secret-key
+ALLOWED_ORIGINS=http://localhost:5173
+ADMIN_PASSWORD=dockeradmin
+```
+
+## Loading Environment Variables
+
+The application uses `python-dotenv` to load variables:
+
+```python
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+SECRET_KEY = os.getenv("SECRET_KEY")
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
+```
+
+## Validation and Debugging
+
+### Check Loaded Variables
+
+Add this to your startup to verify environment variables (remove in production):
+
+```python
+print(f"Database: {DATABASE_URL[:30]}...")
+print(f"SECRET_KEY set: {bool(os.getenv('SECRET_KEY'))}")
+print(f"ALLOWED_ORIGINS: {os.getenv('ALLOWED_ORIGINS')}")
+```
+
+### Common Issues
+
+| Issue | Solution |
+|-------|----------|
+| `DATABASE_URL` not found | Ensure `.env` file is in the working directory |
+| SSL connection fails | Add `?sslmode=require` or `?ssl=true` to URL |
+| CORS errors | Check `ALLOWED_ORIGINS` includes your frontend domain |
+| Connection pool exhausted | Increase `pool_size` or check for connection leaks |
+
+<Warning>
+Never log full `DATABASE_URL` or `SECRET_KEY` values in production logs. They contain sensitive credentials.
+</Warning>

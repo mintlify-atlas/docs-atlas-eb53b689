@@ -1,0 +1,58 @@
+---
+title: 'Start Auction'
+api: 'POST /api/admin/start'
+description: 'Start or resume the auction'
+---
+
+## Overview
+
+This endpoint starts the auction and activates the current plot. It changes the auction status to `RUNNING` and sets the current plot status to `ACTIVE`.
+
+## Authentication
+
+Requires admin authentication.
+
+## Request
+
+No request body required.
+
+## Response
+
+<ResponseField name="status" type="string">
+  Returns `"started"` on success
+</ResponseField>
+
+## State Changes
+
+- Auction state `status` → `RUNNING`
+- Current plot `status` → `ACTIVE`
+
+## WebSocket Events Emitted
+
+<ResponseField name="auction_state_update" type="event">
+  Broadcast to `auction_room` with:
+  - `status`: New auction status (RUNNING)
+  - `current_plot_number`: Current plot number
+  - `current_round`: Current round number
+  - `current_plot`: Complete plot object
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X POST https://your-domain.com/api/admin/start
+```
+
+## Example Response
+
+```json
+{
+  "status": "started"
+}
+```
+
+## Use Cases
+
+- Starting the auction for the first time
+- Resuming after a pause
+- Re-activating after manual navigation

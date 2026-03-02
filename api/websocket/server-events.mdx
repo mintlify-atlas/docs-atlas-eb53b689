@@ -1,0 +1,754 @@
+---
+title: Server Events
+description: WebSocket events emitted by the AuctionFest server to clients
+---
+
+These are the events that the AuctionFest server emits to clients over WebSocket connections. Clients should listen for these events to receive real-time auction updates.
+
+## auction_state_update
+
+Emitted when the overall auction state changes. This includes status changes, plot transitions, round changes, and phase updates.
+
+**Emitted by**: `socket_manager.py`, `routers/admin.py`
+
+**Target**: Specific client (on join) or `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="status" type="string" required>
+  Current auction status: `"not_started"`, `"running"`, `"selling"`, `"paused"`, or `"completed"`
+</ResponseField>
+
+<ResponseField name="current_plot_number" type="number">
+  The number of the currently active plot
+</ResponseField>
+
+<ResponseField name="current_plot" type="object">
+  Full plot object with all details (only included in some updates)
+  
+  <Expandable title="Plot object structure">
+    <ResponseField name="id" type="number">
+      Plot database ID
+    </ResponseField>
+    <ResponseField name="number" type="number">
+      Plot display number
+    </ResponseField>
+    <ResponseField name="plot_type" type="string">
+      Type of plot (e.g., "Residential", "Commercial")
+    </ResponseField>
+    <ResponseField name="total_area" type="number">
+      Total area in square meters
+    </ResponseField>
+    <ResponseField name="actual_area" type="number">
+      Actual usable area
+    </ResponseField>
+    <ResponseField name="base_price" type="number">
+      Base price per square meter
+    </ResponseField>
+    <ResponseField name="total_plot_price" type="number">
+      Starting price (base_price × actual_area)
+    </ResponseField>
+    <ResponseField name="status" type="string">
+      Plot status: `"pending"`, `"active"`, `"sold"`, or `"unsold"`
+    </ResponseField>
+    <ResponseField name="current_bid" type="number | null">
+      Current highest bid amount
+    </ResponseField>
+    <ResponseField name="round_adjustment" type="number">
+      Price adjustment from policy cards
+    </ResponseField>
+    <ResponseField name="winner_team_id" type="string | null">
+      UUID of the team with the highest bid
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="current_round" type="number">
+  Current round number (1-6)
+</ResponseField>
+
+<ResponseField name="current_question" type="string | null">
+  Active policy card question text
+</ResponseField>
+
+<ResponseField name="rebid_phase_active" type="boolean">
+  Whether teams can list plots for resale (Round 4 sell phase)
+</ResponseField>
+
+<ResponseField name="round4_phase" type="string | null">
+  Round 4 sub-phase: `"sell"` or `"bid"` or `null`
+</ResponseField>
+
+<ResponseField name="round4_bid_queue" type="number[] | null">
+  Array of plot numbers in the Round 4 bidding queue
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "status": "running",
+  "current_plot_number": 12,
+  "current_round": 2,
+  "current_plot": {
+    "id": 12,
+    "number": 12,
+    "plot_type": "Commercial",
+    "total_area": 500,
+    "actual_area": 450,
+    "base_price": 10000,
+    "total_plot_price": 4500000,
+    "status": "active",
+    "current_bid": 5000000,
+    "round_adjustment": 0,
+    "winner_team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+  },
+  "rebid_phase_active": false,
+  "round4_phase": null
+}
+```
+
+---
+
+## new_bid
+
+Emitted when a team places a valid bid on the active plot.
+
+**Emitted by**: `socket_manager.py:437`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="amount" type="number" required>
+  The bid amount in rupees
+</ResponseField>
+
+<ResponseField name="team_id" type="string" required>
+  UUID of the team that placed the bid
+</ResponseField>
+
+<ResponseField name="team_name" type="string" required>
+  Display name of the team
+</ResponseField>
+
+<ResponseField name="plot_number" type="number" required>
+  The plot number that was bid on
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  ISO 8601 timestamp of when the bid was placed
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "amount": 5000000,
+  "team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "team_name": "Team Alpha",
+  "plot_number": 12,
+  "timestamp": "2026-03-02T14:30:45.123456"
+}
+```
+
+---
+
+## plot_update
+
+Emitted when a plot's data changes (new bid, status change, ownership transfer, etc.).
+
+**Emitted by**: `socket_manager.py:452`, `routers/admin.py`, `routers/rebid.py`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="plot" type="object" required>
+  Complete updated plot object (same structure as in `auction_state_update`)
+</ResponseField>
+
+<ResponseField name="winner_team" type="string">
+  Name of the team that currently holds the highest bid (included after place_bid)
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "plot": {
+    "id": 12,
+    "number": 12,
+    "current_bid": 5000000,
+    "winner_team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "status": "active"
+  },
+  "winner_team": "Team Alpha"
+}
+```
+
+---
+
+## team_update
+
+Emitted when a team's financial data changes (after bid, purchase, refund, etc.).
+
+**Emitted by**: `routers/admin.py`, `routers/rebid.py`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="team_id" type="string" required>
+  UUID of the team
+</ResponseField>
+
+<ResponseField name="spent" type="number" required>
+  Total amount spent by the team
+</ResponseField>
+
+<ResponseField name="budget" type="number" required>
+  Team's total budget
+</ResponseField>
+
+<ResponseField name="plots_won" type="number">
+  Number of plots the team has won
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "spent": 12000000,
+  "budget": 50000000,
+  "plots_won": 3
+}
+```
+
+---
+
+## connection_count
+
+Emitted when clients connect or disconnect, providing an updated count and list of connected participants.
+
+**Emitted by**: `socket_manager.py:54`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="count" type="number" required>
+  Total number of connected clients (teams + admin + spectators)
+</ResponseField>
+
+<ResponseField name="teams" type="string[]" required>
+  Array of display names for all connected clients
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "count": 8,
+  "teams": [
+    "Team Alpha",
+    "Team Beta",
+    "Team Gamma",
+    "Admin",
+    "Spectator"
+  ]
+}
+```
+
+---
+
+## bid_error
+
+Emitted to a specific client when their bid is rejected due to validation failure.
+
+**Emitted by**: `socket_manager.py` (multiple locations)
+
+**Target**: Specific socket (the client that sent the invalid bid)
+
+**Payload**:
+
+<ResponseField name="message" type="string" required>
+  Human-readable error message explaining why the bid was rejected
+</ResponseField>
+
+**Possible Messages**:
+- `"Auction is not running"`
+- `"Plot has changed. Please bid on the current plot."`
+- `"Plot is not active"`
+- `"Invalid team"`
+- `"Your team has been banned and cannot place bids."`
+- `"You cannot bid on a plot you are selling!"`
+- `"Minimum bid is ₹{amount}"`
+- `"You already hold the highest bid!"`
+- `"Insufficient budget"`
+
+**Example Payload**:
+```json
+{
+  "message": "Minimum bid is ₹5,100,000"
+}
+```
+
+---
+
+## banned
+
+Emitted when a banned team attempts to join or place a bid. The connection is immediately closed after this event.
+
+**Emitted by**: `socket_manager.py:196`, `socket_manager.py:485`
+
+**Target**: Specific socket (the banned team)
+
+**Payload**:
+
+<ResponseField name="message" type="string" required>
+  Message: `"Your team has been banned from the auction."`
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "message": "Your team has been banned from the auction."
+}
+```
+
+---
+
+## connection_rejected
+
+Emitted when a team logs in from a new device and their previous session is kicked. Also sent when an admin force-disconnects a team.
+
+**Emitted by**: `socket_manager.py:169`, `socket_manager.py:510`
+
+**Target**: Specific socket (the old/disconnected session)
+
+**Payload**:
+
+<ResponseField name="message" type="string" required>
+  Reason for rejection
+</ResponseField>
+
+**Possible Messages**:
+- `"Your team logged in from another device. This session has been disconnected."`
+- `"You have been disconnected by the admin."`
+
+**Example Payload**:
+```json
+{
+  "message": "Your team logged in from another device. This session has been disconnected."
+}
+```
+
+---
+
+## round_change
+
+Emitted when the admin advances to a new round.
+
+**Emitted by**: `routers/admin.py:727`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="current_round" type="number" required>
+  The new round number (1-6)
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "current_round": 4
+}
+```
+
+---
+
+## round4_phase_update
+
+Emitted during Round 4 when switching between sell and bid phases.
+
+**Emitted by**: `routers/admin.py:730`, `routers/admin.py:1098`, `routers/admin.py:1200`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="phase" type="string" required>
+  Current Round 4 phase: `"sell"` or `"bid"`
+</ResponseField>
+
+<ResponseField name="bid_queue" type="number[]">
+  Array of plot numbers to be auctioned (only included when phase is `"bid"`)
+</ResponseField>
+
+**Example Payload (Sell Phase)**:
+```json
+{
+  "phase": "sell"
+}
+```
+
+**Example Payload (Bid Phase)**:
+```json
+{
+  "phase": "bid",
+  "bid_queue": [5, 12, 18, 23]
+}
+```
+
+---
+
+## rebid_phase_update
+
+Emitted when the rebid/resale marketplace is opened or closed.
+
+**Emitted by**: `routers/admin.py:731`, `routers/admin.py:831`, `routers/admin.py:1099`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="is_active" type="boolean" required>
+  Whether teams can currently list plots for resale
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "is_active": true
+}
+```
+
+---
+
+## new_rebid_offer
+
+Emitted when a team lists one of their plots for resale during the Round 4 sell phase.
+
+**Emitted by**: `routers/rebid.py:79`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="id" type="string" required>
+  UUID of the rebid offer
+</ResponseField>
+
+<ResponseField name="plot_number" type="number" required>
+  Number of the plot being offered
+</ResponseField>
+
+<ResponseField name="offering_team_id" type="string" required>
+  UUID of the team selling the plot
+</ResponseField>
+
+<ResponseField name="team_name" type="string" required>
+  Display name of the selling team
+</ResponseField>
+
+<ResponseField name="asking_price" type="number" required>
+  Price the seller wants for the plot
+</ResponseField>
+
+<ResponseField name="status" type="string" required>
+  Offer status: `"active"`
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  ISO 8601 timestamp when the offer was created
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "id": "f1e2d3c4-b5a6-7890-abcd-ef1234567890",
+  "plot_number": 12,
+  "offering_team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "team_name": "Team Alpha",
+  "asking_price": 5500000,
+  "status": "active",
+  "timestamp": "2026-03-02T15:20:00.000000"
+}
+```
+
+---
+
+## rebid_offer_sold
+
+Emitted when a rebid offer is successfully purchased by another team.
+
+**Emitted by**: `routers/rebid.py:158`, `routers/admin.py:335`, `routers/admin.py:540`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="id" type="string" required>
+  UUID of the rebid offer
+</ResponseField>
+
+<ResponseField name="plot_number" type="number" required>
+  Number of the plot that was sold
+</ResponseField>
+
+<ResponseField name="offering_team_id" type="string" required>
+  UUID of the original seller
+</ResponseField>
+
+<ResponseField name="buyer_team_id" type="string" required>
+  UUID of the team that purchased the plot
+</ResponseField>
+
+<ResponseField name="buyer_name" type="string" required>
+  Display name of the buyer
+</ResponseField>
+
+<ResponseField name="asking_price" type="number" required>
+  Final sale price
+</ResponseField>
+
+<ResponseField name="status" type="string" required>
+  Offer status: `"sold"`
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "id": "f1e2d3c4-b5a6-7890-abcd-ef1234567890",
+  "plot_number": 12,
+  "offering_team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "buyer_team_id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+  "buyer_name": "Team Beta",
+  "asking_price": 5500000,
+  "status": "sold"
+}
+```
+
+---
+
+## rebid_offer_cancelled
+
+Emitted when a seller cancels their active rebid offer ("unsells" their plot).
+
+**Emitted by**: `routers/rebid.py:205`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="id" type="string" required>
+  UUID of the cancelled offer
+</ResponseField>
+
+<ResponseField name="plot_number" type="number" required>
+  Number of the plot
+</ResponseField>
+
+<ResponseField name="offering_team_id" type="string" required>
+  UUID of the team that cancelled the offer
+</ResponseField>
+
+<ResponseField name="team_name" type="string" required>
+  Display name of the team
+</ResponseField>
+
+<ResponseField name="status" type="string" required>
+  Offer status: `"cancelled"`
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "id": "f1e2d3c4-b5a6-7890-abcd-ef1234567890",
+  "plot_number": 12,
+  "offering_team_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "team_name": "Team Alpha",
+  "status": "cancelled"
+}
+```
+
+---
+
+## plot_adjustment
+
+Emitted when the admin applies a policy card that adjusts plot prices.
+
+**Emitted by**: `routers/admin.py:1004`, `routers/admin.py:1075`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="plot_number" type="number" required>
+  Number of the affected plot
+</ResponseField>
+
+<ResponseField name="plot" type="object" required>
+  Updated plot data including the new `round_adjustment`
+  
+  <Expandable title="Plot adjustment object">
+    <ResponseField name="plot_number" type="number">
+      Plot number
+    </ResponseField>
+    <ResponseField name="round_adjustment" type="number">
+      New cumulative adjustment amount
+    </ResponseField>
+    <ResponseField name="old_adjustment" type="number">
+      Previous adjustment (included in undo operations)
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "plot_number": 12,
+  "plot": {
+    "plot_number": 12,
+    "round_adjustment": 450000
+  }
+}
+```
+
+---
+
+## active_question
+
+Emitted when the admin pushes a new policy card question to all clients.
+
+**Emitted by**: `routers/admin.py:920`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="question" type="string" required>
+  The policy card's question text
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "question": "Should we implement a 10% tax on all commercial properties?"
+}
+```
+
+---
+
+## auction_reset
+
+Emitted when the admin triggers a hard reset of the entire auction.
+
+**Emitted by**: `routers/admin.py:883`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**: Empty object `{}`
+
+**Behavior**: Clients should reload auction state from the API after receiving this event.
+
+**Example Payload**:
+```json
+{}
+```
+
+---
+
+## theme_update
+
+Emitted when the admin changes the global theme or resets theme customization.
+
+**Emitted by**: `routers/admin.py:1271`, `routers/admin.py:1286`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="config" type="object" required>
+  Theme configuration object with CSS variable mappings (empty when `is_forced` is `false`)
+</ResponseField>
+
+<ResponseField name="is_forced" type="boolean" required>
+  Whether the admin has forced this theme globally. If `false`, clients should use their local theme preferences.
+</ResponseField>
+
+**Example Payload (Forced Theme)**:
+```json
+{
+  "config": {
+    "--primary-color": "#3498db",
+    "--background-color": "#2c3e50"
+  },
+  "is_forced": true
+}
+```
+
+**Example Payload (Reset)**:
+```json
+{
+  "config": {},
+  "is_forced": false
+}
+```
+
+---
+
+## plot_sold_summary
+
+Emitted when a plot is successfully sold to provide a summary of the transaction.
+
+**Emitted by**: `routers/admin.py:345`, `routers/admin.py:548`
+
+**Target**: `auction_room` (broadcast)
+
+**Payload**:
+
+<ResponseField name="plotNumber" type="number" required>
+  Number of the plot that was sold
+</ResponseField>
+
+<ResponseField name="teamId" type="string | null" required>
+  UUID of the winning team (null if unsold)
+</ResponseField>
+
+<ResponseField name="price" type="number" required>
+  Final sale price
+</ResponseField>
+
+**Example Payload**:
+```json
+{
+  "plotNumber": 12,
+  "teamId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "price": 5000000
+}
+```
+
+---
+
+## Event Flow Examples
+
+### Normal Bidding Flow
+
+1. Admin starts auction → `auction_state_update` (status: `"running"`)
+2. Team places bid → `new_bid` + `plot_update`
+3. Admin sells plot → `auction_state_update` (status: `"selling"`)
+4. 5 seconds pass → `plot_sold_summary` + `team_update` + `auction_state_update` (next plot)
+
+### Round 4 Resale Flow
+
+1. Admin starts Round 4 → `round_change` + `round4_phase_update` (phase: `"sell"`) + `rebid_phase_update` (is_active: `true`)
+2. Team lists plot for sale → `new_rebid_offer`
+3. Another team buys it → `rebid_offer_sold` + `plot_update` + `team_update` (×2)
+4. Admin starts bidding phase → `round4_phase_update` (phase: `"bid"`, bid_queue) + `rebid_phase_update` (is_active: `false`)
+5. Auction proceeds with plots in the queue
+
+### Policy Card Flow
+
+1. Admin pushes question → `active_question`
+2. Teams discuss and vote (external to WebSocket)
+3. Admin applies adjustment → `plot_adjustment` (×N for affected plots)
+4. Bidding continues with adjusted prices

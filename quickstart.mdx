@@ -1,80 +1,368 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Get the AU-FEST 2026 Auction Backend running in 5 minutes
 ---
 
-## Get started in three steps
+# Quickstart Guide
 
-Get your documentation site running locally and make your first customization.
+Get the auction backend up and running quickly with this streamlined guide. You'll have a fully functional real-time auction system ready to accept bids in minutes.
 
-### Step 1: Set up your local environment
+## Prerequisites
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+Before you begin, ensure you have:
 
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+- **Python 3.12 or higher** - [Download Python](https://www.python.org/downloads/)
+- **PostgreSQL 12+** - [Download PostgreSQL](https://www.postgresql.org/download/)
+- **uv** - Fast Python package installer (installed automatically if missing)
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  This guide uses `uv` for dependency management - a faster alternative to pip that's built into the project.
 </Note>
+
+## Installation Steps
+
+<Steps>
+  <Step title="Clone and Navigate">
+    Clone the repository and navigate to the project directory:
+    
+    ```bash
+    git clone <repository-url>
+    cd backend
+    ```
+  </Step>
+  
+  <Step title="Install Dependencies">
+    Use `uv` to install all required dependencies:
+    
+    ```bash
+    uv sync
+    ```
+    
+    This command automatically:
+    - Creates a virtual environment
+    - Installs FastAPI, Socket.IO, SQLModel, and all dependencies
+    - Sets up development tools like pytest
+    
+    <Tip>
+      `uv sync` is significantly faster than traditional `pip install` - expect installation in under 30 seconds.
+    </Tip>
+  </Step>
+  
+  <Step title="Configure Environment">
+    Create a `.env` file in the project root with your database credentials and configuration:
+    
+    ```env .env
+    # Database Configuration
+    DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/auctionfest
+    
+    # Security
+    SECRET_KEY=your-secret-key-here-change-in-production
+    ADMIN_PASSWORD=aufest2026
+    
+    # CORS Settings
+    ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+    ```
+    
+    <Warning>
+      Replace `user:password` with your actual PostgreSQL credentials. Change `SECRET_KEY` and `ADMIN_PASSWORD` in production deployments.
+    </Warning>
+    
+    ### Environment Variables Explained
+    
+    | Variable | Description | Required |
+    |----------|-------------|----------|
+    | `DATABASE_URL` | PostgreSQL connection string with asyncpg driver | Yes |
+    | `SECRET_KEY` | Encryption key for secure operations | Yes |
+    | `ADMIN_PASSWORD` | Password for admin panel access | No (defaults to `aufest2026`) |
+    | `ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins | No (defaults to `*`) |
+  </Step>
+  
+  <Step title="Create Database">
+    Create the PostgreSQL database:
+    
+    ```bash
+    # Connect to PostgreSQL
+    psql -U postgres
+    
+    # Create database
+    CREATE DATABASE auctionfest;
+    
+    # Exit
+    \q
+    ```
+    
+    <Note>
+      The database schema will be automatically created when you seed data in the next step.
+    </Note>
+  </Step>
+  
+  <Step title="Seed Database">
+    Populate the database with initial data including 30+ teams, 98 plots, and 120 policy cards:
+    
+    ```bash
+    uv run seed.py
+    ```
+    
+    Expected output:
+    ```
+    Ensuring tables exist...
+    Seeding 33 teams...
+    Seeding 98 plots...
+    Seeding 120 policy cards...
+    Seeding Auction State...
+    Seeding Complete! ✅
+      → 33 teams
+      → 98 plots
+      → 120 policy cards
+      → 1 auction state
+    ```
+    
+    The seed script creates:
+    - **33 teams** with unique names (Titan, Crown, Apex, etc.) and 4-character passcodes
+    - **98 land plots** with varying types (residential, commercial, agriculture, etc.)
+    - **120 policy cards** for rounds 2, 3, 5, and 6
+    - **Auction state** initialized to round 1, plot 1
+    - **₹50 Cr budget** for each team by default
+  </Step>
+  
+  <Step title="Start the Server">
+    Launch the development server with hot-reload:
+    
+    ```bash
+    uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    ```
+    
+    You should see:
+    ```
+    INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+    INFO:     Started reloader process
+    INFO:     Started server process
+    INFO:     Waiting for application startup.
+    INFO:     Application startup complete.
+    ```
+    
+    <Success>
+      The auction backend is now live at `http://localhost:8000`
+    </Success>
+  </Step>
+</Steps>
+
+## Verify Installation
+
+Test your installation with these quick API calls:
+
+### Health Check
+
+Verify the server is running:
+
+```bash
+curl http://localhost:8000/health
+```
+
+**Expected response:**
+```json
+{
+  "status": "ok"
+}
+```
+
+### Root Endpoint
+
+```bash
+curl http://localhost:8000/
+```
+
+**Expected response:**
+```json
+{
+  "message": "AU-FEST 2026 Auction API"
+}
+```
+
+### Team Login
+
+Authenticate as a team:
+
+```bash
+curl -X POST http://localhost:8000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Titan",
+    "passcode": "tn01"
+  }'
+```
+
+**Expected response:**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Titan",
+  "passcode": "tn01",
+  "budget": 500000000,
+  "spent": 0,
+  "plots_won": 0,
+  "is_banned": false
+}
+```
+
+### Get All Plots
+
+Fetch the list of available plots:
+
+```bash
+curl http://localhost:8000/api/data/plots
+```
+
+**Expected response (truncated):**
+```json
+[
+  {
+    "id": 1,
+    "number": 1,
+    "plot_type": "AGRICULTURE",
+    "total_area": 13342,
+    "actual_area": 9066,
+    "base_price": 1500,
+    "total_plot_price": 20013000,
+    "status": "pending",
+    "current_bid": null,
+    "winner_team_id": null
+  }
+]
+```
+
+## WebSocket Connection
+
+Connect to the real-time auction feed using Socket.IO:
+
+```javascript
+import io from 'socket.io-client';
+
+const socket = io('http://localhost:8000');
+
+// Join the auction room
+socket.emit('join_room', { room: 'auction_room' });
+
+// Listen for auction state updates
+socket.on('auction_state_update', (data) => {
+  console.log('Auction state:', data);
+});
+
+// Listen for new bids
+socket.on('bid_update', (data) => {
+  console.log('New bid:', data);
+});
+```
+
+## Sample Team Credentials
+
+Use these credentials to test team authentication:
+
+| Team Name | Passcode |
+|-----------|----------|
+| Titan | tn01 |
+| Crown | cw02 |
+| Apex | ax03 |
+| Prime | pm04 |
+| Summit | sm05 |
+| Atlas | at06 |
+
+<Tip>
+  See the full list of 33 teams in `/workspace/source/seed.py` lines 21-55.
+</Tip>
+
+## Common Operations
+
+### Start the Auction (Admin)
+
+```bash
+curl -X POST http://localhost:8000/api/admin/start
+```
+
+### Place a Bid (Team)
+
+```javascript
+// Via WebSocket
+socket.emit('place_bid', {
+  team_id: 'your-team-uuid',
+  plot_number: 1,
+  amount: 21000000
+});
+```
+
+### Advance to Next Plot (Admin)
+
+```bash
+curl -X POST http://localhost:8000/api/admin/next
+```
+
+### Pause the Auction (Admin)
+
+```bash
+curl -X POST http://localhost:8000/api/admin/pause
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="API Reference" icon="book" href="/api/auth/login">
+    Explore all available endpoints and WebSocket events
+  </Card>
+  
+  <Card title="Installation Guide" icon="server" href="/installation">
+    Deploy to production with detailed configuration
+  </Card>
+  
+  <Card title="Introduction" icon="house" href="/introduction">
+    Learn about system architecture and key features
+  </Card>
+  
+  <Card title="Database Models" icon="database" href="/concepts/database-models">
+    Understand the data structure and relationships
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Database connection failed">
+    **Error:** `could not connect to server: Connection refused`
+    
+    **Solution:**
+    1. Verify PostgreSQL is running: `pg_isready`
+    2. Check your `DATABASE_URL` credentials in `.env`
+    3. Ensure the database exists: `psql -U postgres -c "\l"`
+    4. Test connection manually: `psql postgresql://user:pass@localhost:5432/auctionfest`
+  </Accordion>
+  
+  <Accordion title="Port already in use">
+    **Error:** `[Errno 98] Address already in use`
+    
+    **Solution:**
+    1. Find the process using port 8000: `lsof -i :8000`
+    2. Kill the process: `kill -9 <PID>`
+    3. Or use a different port: `uvicorn main:app --port 8001`
+  </Accordion>
+  
+  <Accordion title="Import errors after uv sync">
+    **Error:** `ModuleNotFoundError: No module named 'fastapi'`
+    
+    **Solution:**
+    1. Ensure you're using `uv run` prefix: `uv run uvicorn main:app`
+    2. Activate the virtual environment manually: `source .venv/bin/activate`
+    3. Reinstall dependencies: `uv sync --reinstall`
+  </Accordion>
+  
+  <Accordion title="SSL connection errors with cloud databases">
+    **Error:** `ssl.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED]`
+    
+    **Solution:**
+    The backend automatically handles SSL for cloud databases. The SSL context in `database.py:26-34` disables certificate verification for self-signed cloud DB certificates.
+    
+    If issues persist, ensure your `DATABASE_URL` includes `sslmode=require`.
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+  The default admin password is `aufest2026`. Change this in production by setting the `ADMIN_PASSWORD` environment variable.
+</Warning>
