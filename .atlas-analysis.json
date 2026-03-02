@@ -1,0 +1,148 @@
+{
+  "projectType": "api-service",
+  "projectName": "AuctionFest Backend",
+  "projectDescription": "Real-time auction backend for AU-FEST 2026 land plot auction system with FastAPI and Socket.IO",
+  "theme": "aspen",
+  "primaryColor": "#1e40af",
+  "lightColor": "#3b82f6",
+  "darkColor": "#1e3a8a",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/auction-flow",
+              "concepts/database-models"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/authentication",
+              "guides/websocket-connection",
+              "guides/placing-bids",
+              "guides/admin-controls",
+              "guides/rebid-system"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker",
+              "deployment/environment-variables",
+              "deployment/database-setup"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Authentication",
+            "pages": [
+              "api/auth/login"
+            ]
+          },
+          {
+            "group": "Data Endpoints",
+            "pages": [
+              "api/data/plots",
+              "api/data/teams",
+              "api/data/team-by-id",
+              "api/data/connected",
+              "api/data/recent-bids",
+              "api/data/rebid-offers"
+            ]
+          },
+          {
+            "group": "Admin Endpoints",
+            "pages": [
+              "api/admin/verify",
+              "api/admin/state",
+              "api/admin/start",
+              "api/admin/pause",
+              "api/admin/sell",
+              "api/admin/next",
+              "api/admin/prev",
+              "api/admin/reset",
+              "api/admin/set-round",
+              "api/admin/adjust-plot",
+              "api/admin/save-state"
+            ]
+          },
+          {
+            "group": "Rebid Endpoints",
+            "pages": [
+              "api/rebid/offer",
+              "api/rebid/buy",
+              "api/rebid/cancel-offer",
+              "api/rebid/get-offers"
+            ]
+          },
+          {
+            "group": "WebSocket Events",
+            "pages": [
+              "api/websocket/client-events",
+              "api/websocket/server-events"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Real-time bidding with Socket.IO WebSocket communication",
+    "Team authentication with passcode-based access",
+    "Admin controls for auction management (start, pause, next, reset)",
+    "Multi-round auction system with special Round 4 rebid mechanics",
+    "Plot management with status tracking (pending, active, sold, unsold)",
+    "Budget tracking and spending limits for teams",
+    "Live connection monitoring and presence tracking",
+    "Policy card system with dynamic plot price adjustments",
+    "Game state save/restore functionality",
+    "PostgreSQL database with async support"
+  ],
+  "publicApiSurface": [
+    "POST /api/auth/login",
+    "GET /api/data/plots",
+    "GET /api/data/teams",
+    "GET /api/data/team/{team_id}",
+    "GET /api/data/connected",
+    "GET /api/data/bids/recent",
+    "GET /api/data/rebid-offers",
+    "POST /api/admin/verify",
+    "GET /api/admin/state",
+    "POST /api/admin/start",
+    "POST /api/admin/pause",
+    "POST /api/admin/sell",
+    "POST /api/admin/next",
+    "POST /api/admin/prev",
+    "POST /api/admin/reset",
+    "POST /api/admin/set-round",
+    "POST /api/admin/adjust-plot",
+    "POST /api/admin/save-state",
+    "POST /api/rebid/offer",
+    "POST /api/rebid/buy",
+    "POST /api/rebid/cancel-offer",
+    "GET /api/rebid/offers",
+    "WebSocket: join_auction",
+    "WebSocket: place_bid",
+    "WebSocket: auction_state_update",
+    "WebSocket: bid_update",
+    "WebSocket: plot_update",
+    "WebSocket: team_update"
+  ]
+}
